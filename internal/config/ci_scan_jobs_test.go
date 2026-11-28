@@ -65,7 +65,7 @@ var scanJobsTemplates = []struct {
 	{TerraformName, ".github/workflows/terraform.yaml", map[string]string{"secret-scan": "gitleaks"}},
 	{TerraformModuleName, ".github/workflows/terraform.yaml", map[string]string{"secret-scan": "gitleaks"}},
 	{TypeScriptFrontendName, ".github/workflows/ci.yaml", map[string]string{"doc-validate": "rumdl", "secret-scan": "gitleaks"}},
-	{RustWorkspaceName, ".github/workflows/ci.yaml", map[string]string{"doc-validate": "rumdl", "secret-scan": "gitleaks", "vuln-scan": "cargo-audit"}},
+	{RustWorkspaceName, ".github/workflows/ci.yaml", map[string]string{"doc-validate": "rumdl", "secret-scan": "gitleaks"}},
 }
 
 func scanJobsRender(t *testing.T, template, workflow string, parameters map[string]any) scanJobsWorkflow {
@@ -176,6 +176,31 @@ func TestScanJobsFollowDevTools(t *testing.T) {
 				}
 			}
 			scanJobsCheckNeeds(t, wf)
+		})
+	}
+}
+
+func TestRustWorkspaceVulnScanIsOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		parameters map[string]any
+		wantScan   bool
+	}{
+		{name: "default"},
+		{
+			name: "cargo audit configured",
+			parameters: map[string]any{
+				"vorpal": map[string]any{"tools": []any{"cargo-audit:0.0.1"}},
+			},
+			wantScan: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := scanJobsRender(t, RustWorkspaceName, ".github/workflows/ci.yaml", tc.parameters)
+			got := slices.Contains(scanJobsCheckRuns(wf), "just vuln-scan")
+			if got != tc.wantScan {
+				t.Errorf("vuln-scan rendered = %v, want %v", got, tc.wantScan)
+			}
 		})
 	}
 }

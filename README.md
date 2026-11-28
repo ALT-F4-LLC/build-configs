@@ -816,8 +816,9 @@ The Rust-section lock donor is `ALT-F4-LLC/vorpal` at commit
 `227cfa764e34b4b4e7abe68d4224705ea1cdcd87a1a4adec448684b5bf51a3d5` and is a
 candidate until CI validates it. If CI rejects the lock or requests a lock
 change, stop and report; do not generate or change `Vorpal.lock` locally. The
-default development tools include Rust auditing, libpq,
-pkg-config, process-compose, and k6; the SDK Rust environment supplies OpenSSL.
+default development tools include libpq, pkg-config, process-compose, and k6;
+the SDK Rust environment supplies OpenSSL. The `vuln-scan` recipe is opt-in
+and appears in CI only when `cargo-audit` is configured.
 The nested frontend is installed with
 `pnpm install --frozen-lockfile`, so its tracked `pnpm-lock.yaml` is not
 rewritten. The root `package.json`, `bun.lock`, and `tsconfig.json` are the

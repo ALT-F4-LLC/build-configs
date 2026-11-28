@@ -20,7 +20,6 @@ var (
 	rustWorkspaceBinaryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	rustWorkspacePathPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
 	rustWorkspaceDefaultTools  = []string{
-		"cargo-audit:0.21.2",
 		"gitleaks:8.30.1",
 		"jq:1.8.1",
 		"just:1.45.0",
