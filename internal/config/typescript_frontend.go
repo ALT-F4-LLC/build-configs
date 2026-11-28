@@ -203,7 +203,7 @@ func (c TypeScriptFrontendConfig) BuildJobIf() string {
 // NeedsWorkflowVorpalSetup reports whether the selected workflow runner needs
 // Vorpal installed before its generated shell can be used.
 func (c TypeScriptFrontendConfig) NeedsWorkflowVorpalSetup() bool {
-	return c.Config.Runner() != PrivateRunner
+	return c.Runner() != PrivateRunner
 }
 
 // DeploymentJobIf adds a mandatory push-only guard around the configured ref condition.

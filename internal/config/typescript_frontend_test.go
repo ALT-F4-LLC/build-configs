@@ -169,8 +169,8 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 	if !ok {
 		t.Fatalf("templater is %T, want TypeScriptFrontendConfig", tpl)
 	}
-	if frontend.Config.Visibility != VisibilityPrivate || frontend.Config.Runner() != "altf4llc" || frontend.NeedsWorkflowVorpalSetup() {
-		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / altf4llc / false", frontend.Config.Visibility, frontend.Config.Runner(), frontend.NeedsWorkflowVorpalSetup())
+	if frontend.Visibility != VisibilityPrivate || frontend.Runner() != "altf4llc" || frontend.NeedsWorkflowVorpalSetup() {
+		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / altf4llc / false", frontend.Visibility, frontend.Runner(), frontend.NeedsWorkflowVorpalSetup())
 	}
 	if frontend.Commands.Build == "" || frontend.Commands.Serve == "" || frontend.Commands.Preview == "" || frontend.Commands.YouTube == "" || frontend.Commands.GoCLI == "" {
 		t.Errorf("blog local commands are incomplete: %+v", frontend.Commands)
@@ -238,7 +238,7 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 		BuildOnForkPullRequests: true,
 		ArtifactName:            "astro-dist",
 		YouTubeRefreshCommand:   "printf refresh-called",
-		YouTubeAPIKeySecret:     "YOUTUBE_DATA_API_KEY",
+		YouTubeAPIKeySecret:     "YOUTUBE_DATA_API_KEY", // #nosec G101 -- GitHub secret identifier, not a credential
 		YouTubeChannelIDSecret:  "YOUTUBE_DATA_CHANNEL_ID",
 		Deployments: []TypeScriptFrontendDeployment{
 			{Name: "dev", Deploy: DeployConfig{If: "github.ref == 'refs/heads/main'", Environment: "dev", GithubEnvironment: "dev", RoleARN: "arn:aws:iam::677459762413:role/altf4llc-gha-blog-actions", Region: "us-west-2"}, URL: "https://blog.dev.cdn.aws.altf4.cloud", Bucket: "s3://altf4llc-dev-blog-cdn/", DistributionID: "E1F2VJLV7XTR56"},
@@ -319,7 +319,7 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 		{name: "both dummy secrets", key: "dummy-key", channel: "dummy-channel", wantRefresh: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command("bash", "-c", refreshScript)
+			cmd := exec.Command("bash", "-c", refreshScript) //nolint:gosec // runs the generated guard with an inert printf command
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "YOUTUBE_DATA_API_KEY=" + tc.key, "YOUTUBE_DATA_CHANNEL_ID=" + tc.channel}
 			output, err := cmd.CombinedOutput()
 			if err != nil {
