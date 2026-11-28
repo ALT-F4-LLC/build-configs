@@ -22,6 +22,7 @@ var visibilityTemplates = []struct {
 	{TerraformName, ".github/workflows/terraform.yaml"},
 	{"terraform-module", ".github/workflows/terraform.yaml"},
 	{TypeScriptFrontendName, ".github/workflows/ci.yaml"},
+	{RustWorkspaceName, ".github/workflows/ci.yaml"},
 }
 
 type visibilityStep struct {

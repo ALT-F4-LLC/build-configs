@@ -14,7 +14,7 @@ var goTemplates = []string{GoCobraCliName, GoLambdaName, GoLibraryName, GoServic
 // typeScriptTemplates are every other template: the ones not tied to a
 // programming language (terraform and terraform-module) and the TypeScript
 // frontend. Their Vorpal config program is TypeScript on @altf4llc/vorpal-sdk.
-var typeScriptTemplates = []string{TerraformName, TerraformModuleName, TypeScriptFrontendName}
+var typeScriptTemplates = []string{TerraformName, TerraformModuleName, TypeScriptFrontendName, RustWorkspaceName}
 
 // A new template directory must declare which side it is on, so a template
 // that is not tied to a language cannot default to a Go config program.

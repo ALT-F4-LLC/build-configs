@@ -44,6 +44,9 @@ var (
 	//go:embed all:templates/typescript-frontend/*
 	typeScriptFrontendFS embed.FS
 
+	//go:embed all:templates/rust-workspace/*
+	rustWorkspaceFS embed.FS
+
 	AllCommonTemplates          *template.Template
 	GoCommonTemplates           *template.Template
 	TerraformCommonTemplates    *template.Template
@@ -55,6 +58,7 @@ var (
 	TerraformTemplates          *template.Template
 	TerraformModuleTemplates    *template.Template
 	TypeScriptFrontendTemplates *template.Template
+	RustWorkspaceTemplates      *template.Template
 )
 
 // RenderMap maps a template set to the filenames* that should be written.
@@ -74,6 +78,7 @@ func init() {
 	TerraformTemplates = template.Must(template.ParseFS(terraformFS, "templates/terraform/*"))
 	TerraformModuleTemplates = template.Must(template.ParseFS(terraformModuleFS, "templates/terraform-module/*"))
 	TypeScriptFrontendTemplates = template.Must(template.ParseFS(typeScriptFrontendFS, "templates/typescript-frontend/*"))
+	RustWorkspaceTemplates = template.Must(template.ParseFS(rustWorkspaceFS, "templates/rust-workspace/*"))
 }
 
 func RenderTemplates(in RenderMap, context any) (map[string]string, error) {

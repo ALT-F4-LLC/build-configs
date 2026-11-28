@@ -1,0 +1,7 @@
+---
+name: arcstream
+template: rust-workspace
+visibility: private
+parameters:
+  binary: arcstream
+  webPath: web

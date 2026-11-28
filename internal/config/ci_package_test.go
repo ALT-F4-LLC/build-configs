@@ -85,6 +85,7 @@ func TestCIPackageAndBuildRecipesMatchWorkflows(t *testing.T) {
 		{name: TerraformName},
 		{name: TerraformModuleName, build: true},
 		{name: TypeScriptFrontendName},
+		{name: RustWorkspaceName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.render != nil {

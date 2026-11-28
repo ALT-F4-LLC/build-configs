@@ -1,0 +1,8 @@
+{
+  "name": "fixture-web",
+  "private": true,
+  "scripts": {
+    "build": "mkdir -p dist && cp index.html dist/index.html",
+    "lint": "node --check vite.config.js"
+  }
+}

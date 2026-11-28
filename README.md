@@ -62,8 +62,8 @@ parameters:
 ```
 
 The templates do not generate `Vorpal.lock`. Copy it from a repository using
-the same Vorpal SDK version (currently `terraform-github` for SDK 0.6.0), commit
-it, and let CI run. Do not generate `Vorpal.lock` locally.
+the same Vorpal SDK version, commit it, and let CI run. For SDK 0.6.0,
+`terraform-github` is the general donor. Do not generate `Vorpal.lock` locally.
 
 ## Development
 
@@ -795,6 +795,43 @@ has no CI, no GitHub OIDC role and no stored secret. A deploy job from CI
 would first need a GitHub OIDC role for that bucket and distribution.
 Generation overwrites the `justfile`, so keep project recipes such as a manual
 deploy in another file, or list `justfile` in `.bcignore`.
+
+### `rust-workspace`
+
+`rust-workspace` builds a Rust Cargo workspace and a nested pnpm frontend. It
+uses the Vorpal Rust, Node.js, and OCI builders with the SDK-pinned pnpm
+artifact; the default binary is the project name and the default frontend
+directory is `web`. Override
+`parameters.binary` or `parameters.webPath` when a workspace uses different
+names. The source allowlist can be replaced with `parameters.vorpal.includes`.
+
+The generated `justfile` keeps the workspace's Rust check/test/build, pnpm
+install/build, and packaging recipes. Arcstream's Diesel, Compose, and
+websocket scale-test recipes are isolated in
+[`examples/rust-workspace/arcstream.justfile`](./examples/rust-workspace/arcstream.justfile);
+copy that file beside the generated `justfile` to preserve those commands.
+The Rust-section lock donor is `ALT-F4-LLC/vorpal` at commit
+`95265af6017267dd06c72d6668738b0839004964`, using SDK 0.6.0. The copied
+`Vorpal.lock` has SHA-256
+`227cfa764e34b4b4e7abe68d4224705ea1cdcd87a1a4adec448684b5bf51a3d5` and is a
+candidate until CI validates it. If CI rejects the lock or requests a lock
+change, stop and report; do not generate or change `Vorpal.lock` locally. The
+default development tools include Rust auditing, libpq,
+pkg-config, process-compose, and k6; the SDK Rust environment supplies OpenSSL.
+The nested frontend is installed with
+`pnpm install --frozen-lockfile`, so its tracked `pnpm-lock.yaml` is not
+rewritten. The root `package.json`, `bun.lock`, and `tsconfig.json` are the
+build-configs-owned TypeScript config-program scaffold; they do not replace the
+nested frontend's pnpm files.
+
+The OCI builder symlinks artifact `bin` files under `/usr/local/bin` and has
+no entrypoint setter. The template builds an image-rootfs artifact that also
+places the binary at `/bin/arcstream`; the image therefore preserves the
+expected file path but does not declare it as the entrypoint. Configure the
+deployment command manually as `/bin/arcstream`. This template does not add
+deployment or image-publishing configuration.
+
+Example: [`examples/rust-workspace/build-configs.yaml`](./examples/rust-workspace/build-configs.yaml).
 
 ### `go-library`
 

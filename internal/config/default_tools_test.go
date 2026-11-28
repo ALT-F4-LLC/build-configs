@@ -17,6 +17,7 @@ func TestEveryTemplateCarriesJqAndJust(t *testing.T) {
 		TerraformName:          NewTerraformConfig(cfg).DevTools(),
 		TerraformModuleName:    NewTerraformModuleConfig(cfg).DevTools(),
 		TypeScriptFrontendName: NewTypeScriptFrontendConfig(cfg).DevTools(),
+		RustWorkspaceName:      NewRustWorkspaceConfig(cfg).DevTools(),
 	} {
 		for _, want := range []string{"jq:1.8.1", "just:1.45.0"} {
 			if !slices.Contains(tools, want) {

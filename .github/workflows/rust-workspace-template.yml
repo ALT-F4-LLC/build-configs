@@ -1,0 +1,39 @@
+name: rust-workspace-template
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/rust-workspace-template.yml
+      - examples/rust-workspace/**
+      - internal/config/**
+      - internal/templates/templates.go
+      - internal/templates/templates/common/terraform/**
+      - internal/templates/templates/common/vorpal/**
+      - internal/templates/templates/rust-workspace/**
+      - scripts/test-rust-workspace-fixture.sh
+      - Vorpal.lock
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  fixture:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          audience: sts.amazonaws.com
+          aws-region: us-west-2
+          role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-build-configs-vorpal
+      - uses: ALT-F4-LLC/setup-vorpal-action@0.2.1
+        with:
+          registry-backend: s3
+          registry-backend-s3-bucket: altf4llc-vorpal-registry
+          version: 0.6.0
+      - uses: actions/checkout@v7
+      - run: just build
+        shell: bash .github/vorpal-shell.sh {0}
+      - run: bash ./scripts/test-rust-workspace-fixture.sh
+        shell: bash .github/vorpal-shell.sh {0}

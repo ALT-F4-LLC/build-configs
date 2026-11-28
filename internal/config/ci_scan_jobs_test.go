@@ -65,6 +65,7 @@ var scanJobsTemplates = []struct {
 	{TerraformName, ".github/workflows/terraform.yaml", map[string]string{"secret-scan": "gitleaks"}},
 	{TerraformModuleName, ".github/workflows/terraform.yaml", map[string]string{"secret-scan": "gitleaks"}},
 	{TypeScriptFrontendName, ".github/workflows/ci.yaml", map[string]string{"doc-validate": "rumdl", "secret-scan": "gitleaks"}},
+	{RustWorkspaceName, ".github/workflows/ci.yaml", map[string]string{"doc-validate": "rumdl", "secret-scan": "gitleaks", "vuln-scan": "cargo-audit"}},
 }
 
 func scanJobsRender(t *testing.T, template, workflow string, parameters map[string]any) scanJobsWorkflow {
@@ -252,6 +253,7 @@ func TestScanJobsGateDownstreamJobs(t *testing.T) {
 		{TerraformName, ".github/workflows/terraform.yaml", nil, []string{"plan"}},
 		{TerraformModuleName, ".github/workflows/terraform.yaml", nil, []string{"build"}},
 		{TypeScriptFrontendName, ".github/workflows/ci.yaml", nil, []string{"build"}},
+		{RustWorkspaceName, ".github/workflows/ci.yaml", nil, []string{"build"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.template+"/"+strings.Join(tc.gated, "+"), func(t *testing.T) {

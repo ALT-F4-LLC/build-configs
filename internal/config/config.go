@@ -288,6 +288,20 @@ func (c Config) GetTemplater() (Templater, error) {
 		}
 		return tpl, nil
 
+	case RustWorkspaceName:
+		if Debug {
+			fmt.Println("loading rust-workspace templater")
+		}
+		tpl := NewRustWorkspaceConfig(c)
+		b, err := json.Marshal(c.Parameters)
+		if err != nil {
+			return tpl, err
+		}
+		if err := json.Unmarshal(b, &tpl); err != nil {
+			return tpl, err
+		}
+		return tpl, nil
+
 	case "terraform-module":
 		if Debug {
 			fmt.Println("loading terraform module templater")
