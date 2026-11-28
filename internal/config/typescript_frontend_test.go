@@ -1,8 +1,10 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -146,6 +148,249 @@ func TestTypeScriptFrontendExampleRenders(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o755 {
 		t.Errorf("%s mode = %#o, want %#o", vorpalShell, got, 0o755)
+	}
+}
+
+func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
+	example := filepath.Join("..", "..", "examples", "typescript-frontend-altf4blog", "build-configs.yaml")
+	golden, err := filepath.Abs(filepath.Join("testdata", "typescript-frontend-altf4blog.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := New(example)
+	if err != nil {
+		t.Fatalf("New blog example: %v", err)
+	}
+	tpl, err := cfg.GetTemplater()
+	if err != nil {
+		t.Fatalf("GetTemplater: %v", err)
+	}
+	frontend, ok := tpl.(TypeScriptFrontendConfig)
+	if !ok {
+		t.Fatalf("templater is %T, want TypeScriptFrontendConfig", tpl)
+	}
+	if frontend.Config.Visibility != VisibilityPrivate || frontend.Config.Runner() != "altf4llc" || frontend.NeedsWorkflowVorpalSetup() {
+		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / altf4llc / false", frontend.Config.Visibility, frontend.Config.Runner(), frontend.NeedsWorkflowVorpalSetup())
+	}
+	if frontend.Commands.Build == "" || frontend.Commands.Serve == "" || frontend.Commands.Preview == "" || frontend.Commands.YouTube == "" || frontend.Commands.GoCLI == "" {
+		t.Errorf("blog local commands are incomplete: %+v", frontend.Commands)
+	}
+	if frontend.Commands.GoCLI != "go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion" {
+		t.Errorf("blog Go CLI command = %q", frontend.Commands.GoCLI)
+	}
+	for _, include := range []string{"src", "bun.lock", "package-lock.json", "astro.config.mjs"} {
+		if !slices.Contains(frontend.SourceIncludes(), include) {
+			t.Errorf("source includes omit %q", include)
+		}
+	}
+	for _, exclude := range []string{"dist", "node_modules", "src/vorpal.ts"} {
+		if !slices.Contains(frontend.SourceExcludes(), exclude) {
+			t.Errorf("source excludes omit %q", exclude)
+		}
+	}
+	if frontend.Workflow.YouTubeRefreshCommand != "just update-youtube-json" || !frontend.Workflow.BuildOnForkPullRequests || frontend.Workflow.ArtifactName != "astro-dist" {
+		t.Errorf("blog workflow settings are incomplete: %+v", frontend.Workflow)
+	}
+
+	root := t.TempDir()
+	out := filepath.Join(root, "out")
+	if err := os.Mkdir(out, 0o750); err != nil {
+		t.Fatalf("create render dir: %v", err)
+	}
+	t.Chdir(out)
+	if err := tpl.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	first := terraformModuleSnapshot(t, root)
+	if err := tpl.Render(); err != nil {
+		t.Fatalf("second Render: %v", err)
+	}
+	second := terraformModuleSnapshot(t, root)
+	if !bytes.Equal(first, second) {
+		t.Fatal("rendering the blog example twice changed generated output")
+	}
+	terraformModuleCompareGolden(t, golden, first)
+	workflow, err := os.ReadFile(".github/workflows/ci.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
+		t.Fatalf("generated blog workflow is invalid YAML: %v", err)
+	}
+}
+
+func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
+	cfg := NewTypeScriptFrontendConfig(Config{Name: "astro-blog", Template: TypeScriptFrontendName})
+	cfg.Scripts.Build = ""
+	cfg.Scripts.Lint = ""
+	cfg.Scripts.Typecheck = ""
+	cfg.Commands.Build = "bun --bun ./node_modules/astro/astro.js check && bun --bun ./node_modules/astro/astro.js build"
+	cfg.Commands.Check = "bun --bun ./node_modules/astro/astro.js check"
+	cfg.Commands.Serve = "bun --bun ./node_modules/astro/astro.js dev"
+	cfg.Commands.Preview = "bun --bun ./node_modules/astro/astro.js preview"
+	cfg.Commands.YouTube = "bun --bun scripts/youtube.cjs"
+	cfg.Commands.GoCLI = "go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion"
+	cfg.Vorpal.Tools = []string{"go:1.27.4"}
+	cfg.Vorpal.Includes = []string{"package-lock.json", "bun.lock", "package.json", "astro.config.mjs", "public", "src", "tailwind.config.cjs", "tsconfig.json"}
+	cfg.Workflow = TypeScriptFrontendWorkflow{
+		Tags:                    []string{"*"},
+		BuildOnForkPullRequests: true,
+		ArtifactName:            "astro-dist",
+		YouTubeRefreshCommand:   "printf refresh-called",
+		YouTubeAPIKeySecret:     "YOUTUBE_DATA_API_KEY",
+		YouTubeChannelIDSecret:  "YOUTUBE_DATA_CHANNEL_ID",
+		Deployments: []TypeScriptFrontendDeployment{
+			{Name: "dev", Deploy: DeployConfig{If: "github.ref == 'refs/heads/main'", Environment: "dev", GithubEnvironment: "dev", RoleARN: "arn:aws:iam::677459762413:role/altf4llc-gha-blog-actions", Region: "us-west-2"}, URL: "https://blog.dev.cdn.aws.altf4.cloud", Bucket: "s3://altf4llc-dev-blog-cdn/", DistributionID: "E1F2VJLV7XTR56"},
+			{Name: "prod", Deploy: DeployConfig{If: "startsWith(github.ref, 'refs/tags/')", Environment: "prod", GithubEnvironment: "prod", RoleARN: "arn:aws:iam::677459762413:role/altf4llc-gha-blog-actions", Region: "us-west-2"}, URL: "https://altf4.blog", Bucket: "s3://altf4llc-prod-blog-cdn/", DistributionID: "E1PSN19I6DHJXU"},
+		},
+	}
+	typeScriptFrontendRender(t, cfg)
+
+	workflow, err := os.ReadFile(".github/workflows/ci.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	justfile, err := os.ReadFile("justfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vorpal, err := os.ReadFile("src/vorpal.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"tags:", "      - \"*\"", "!cancelled()", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc",
+		"name: \"astro-dist\"", "path: \"dist/\"", "rm -rf dist && just export-site", "actions/download-artifact@v4",
+		"- run: just build-notion-cli",
+		"github.event_name == 'push'", "aws s3 sync dist/ \"s3://altf4llc-dev-blog-cdn/\" --delete --acl public-read",
+		"--distribution-id \"E1PSN19I6DHJXU\" --paths \"/*\"",
+	} {
+		if !strings.Contains(string(workflow), want) {
+			t.Errorf("workflow does not contain %q", want)
+		}
+	}
+	for _, want := range []string{"bun --bun ./node_modules/astro/astro.js check", "serve: install", "preview: build", "export-site: build", "update-youtube-json: install", "build-notion-cli:"} {
+		if !strings.Contains(string(justfile), want) {
+			t.Errorf("justfile does not contain %q", want)
+		}
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
+		t.Fatalf("generated workflow is invalid YAML: %v", err)
+	}
+	if !strings.Contains(string(workflow), "github.event_name == 'push'") {
+		t.Fatal("deployment condition is missing the non-PR push guard")
+	}
+	var refreshWorkflow struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name  string `yaml:"name"`
+				Run   string `yaml:"run"`
+				Shell string `yaml:"shell"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(workflow, &refreshWorkflow); err != nil {
+		t.Fatalf("parse refresh step: %v", err)
+	}
+	var refreshScript string
+	var refreshShell string
+	for _, step := range refreshWorkflow.Jobs["build"].Steps {
+		if step.Name == "Refresh YouTube data when credentials are available" {
+			refreshScript = step.Run
+			refreshShell = step.Shell
+			break
+		}
+	}
+	if refreshScript == "" {
+		t.Fatal("YouTube refresh step not rendered")
+	}
+	if refreshShell != "bash .github/vorpal-shell.sh {0}" {
+		t.Fatalf("YouTube refresh shell = %q, want the Vorpal environment", refreshShell)
+	}
+	for _, tc := range []struct {
+		name, key, channel string
+		wantRefresh        bool
+	}{
+		{name: "both secrets missing", wantRefresh: false},
+		{name: "API key missing", channel: "dummy-channel", wantRefresh: false},
+		{name: "channel ID missing", key: "dummy-key", wantRefresh: false},
+		{name: "both dummy secrets", key: "dummy-key", channel: "dummy-channel", wantRefresh: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("bash", "-c", refreshScript)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "YOUTUBE_DATA_API_KEY=" + tc.key, "YOUTUBE_DATA_CHANNEL_ID=" + tc.channel}
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("refresh step: %v\n%s", err, output)
+			}
+			gotRefresh := strings.Contains(string(output), "refresh-called")
+			if gotRefresh != tc.wantRefresh {
+				t.Fatalf("refresh-called = %t, want %t; output: %s", gotRefresh, tc.wantRefresh, output)
+			}
+			if !tc.wantRefresh && !strings.Contains(string(output), "tracked JSON") {
+				t.Fatalf("missing-secret path did not select tracked JSON: %s", output)
+			}
+		})
+	}
+	for _, want := range []string{"\"src\"", "withIncludes(sourceIncludes)", "cp -R \\\"dist/.\\\" \\\"$VORPAL_OUTPUT/\\\""} {
+		if !strings.Contains(string(vorpal), want) {
+			t.Errorf("Vorpal program does not contain %q", want)
+		}
+	}
+}
+
+func TestTypeScriptFrontendWorkflowValidation(t *testing.T) {
+	validDeployment := TypeScriptFrontendDeployment{
+		Name: "dev",
+		Deploy: DeployConfig{
+			If: "github.ref == 'refs/heads/main'", Environment: "dev", GithubEnvironment: "dev",
+			RoleARN: "arn:aws:iam::123456789012:role/site", Region: "us-west-2",
+		},
+		URL: "https://site.example", Bucket: "s3://site-bucket/", DistributionID: "ABC123",
+	}
+	base := NewTypeScriptFrontendConfig(Config{Name: "site", Template: TypeScriptFrontendName})
+	base.Workflow.ArtifactName = "site-dist"
+	base.Workflow.Deployments = []TypeScriptFrontendDeployment{validDeployment}
+
+	tests := []struct {
+		name   string
+		mutate func(*TypeScriptFrontendConfig)
+		want   string
+	}{
+		{"invalid ref condition", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].Deploy.If = "true" }, "if must constrain"},
+		{"invalid role ARN", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].Deploy.RoleARN = "not-an-arn" }, "roleArn"},
+		{"invalid HTTPS URL", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].URL = "http://site.example" }, "HTTPS URL"},
+		{"invalid bucket URI", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].Bucket = "s3://site-bucket/path" }, "S3 bucket"},
+		{"invalid distribution ID", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].DistributionID = "bad-id" }, "distributionID"},
+		{"duplicate job ID", func(c *TypeScriptFrontendConfig) {
+			c.Workflow.Deployments = append(c.Workflow.Deployments, validDeployment)
+		}, "name \"dev\" is duplicated"},
+		{"duplicate distribution ID", func(c *TypeScriptFrontendConfig) {
+			duplicate := validDeployment
+			duplicate.Name = "prod"
+			duplicate.Deploy.Environment = "prod"
+			duplicate.Deploy.GithubEnvironment = "prod"
+			duplicate.Bucket = "s3://other-bucket/"
+			c.Workflow.Deployments = append(c.Workflow.Deployments, duplicate)
+		}, "distributionID \"ABC123\" is duplicated"},
+		{"invalid secret name", func(c *TypeScriptFrontendConfig) {
+			c.Workflow.YouTubeRefreshCommand = "just update-youtube-json"
+			c.Workflow.YouTubeAPIKeySecret = "BAD.NAME"
+			c.Workflow.YouTubeChannelIDSecret = "CHANNEL_ID"
+		}, "GitHub secret identifier"},
+		{"invalid artifact name", func(c *TypeScriptFrontendConfig) { c.Workflow.ArtifactName = "../dist" }, "artifactName"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base
+			cfg.Workflow.Deployments = slices.Clone(base.Workflow.Deployments)
+			tc.mutate(&cfg)
+			if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validate() error = %v, want containing %q", err, tc.want)
+			}
+		})
 	}
 }
 

@@ -8,20 +8,23 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main]{{ if .Workflow.Tags }}
+    tags:
+{{ range .Workflow.Tags }}      - {{ $.YAMLQuote . }}
+{{ end }}{{ end }}
   pull_request:
 
 jobs:
   check:
-    if: {{ .ForkGuardedIf "" }}
+    if: {{ if .Workflow.BuildOnForkPullRequests }}{{ .YAMLQuote .CheckJobIf }}{{ else }}{{ .CheckJobIf }}{{ end }}
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsWorkflowVorpalSetup }}
       id-token: write
 {{- end }}
     runs-on: {{ .Runner }}
     steps:
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsWorkflowVorpalSetup }}
 {{ .VorpalSetupStep 6 }}
 {{- end }}
       - uses: actions/checkout@v7
@@ -45,23 +48,74 @@ jobs:
       {{- end }}
 
   build:
-    if: {{ .ForkGuardedIf "" }}
+    if: {{ if .Workflow.BuildOnForkPullRequests }}{{ .YAMLQuote .BuildJobIf }}{{ else }}{{ .BuildJobIf }}{{ end }}
     needs:
       - check
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsWorkflowVorpalSetup }}
       id-token: write
 {{- end }}
     runs-on: {{ .Runner }}
     steps:
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsWorkflowVorpalSetup }}
 {{ .VorpalSetupStep 6 }}
 {{- end }}
       - uses: actions/checkout@v7
+{{- if .Workflow.YouTubeRefreshCommand }}
+      - name: Refresh YouTube data when credentials are available
+        run: |
+          if [ -z "$YOUTUBE_DATA_API_KEY" ] || [ -z "$YOUTUBE_DATA_CHANNEL_ID" ]; then
+            echo "YouTube refresh skipped; using tracked JSON"
+          else
+            {{ .Workflow.YouTubeRefreshCommand }}
+          fi
+        env:
+          YOUTUBE_DATA_API_KEY: {{ $.YAMLQuote (printf "${{ secrets.%s }}" .Workflow.YouTubeAPIKeySecret) }}
+          YOUTUBE_DATA_CHANNEL_ID: {{ $.YAMLQuote (printf "${{ secrets.%s }}" .Workflow.YouTubeChannelIDSecret) }}
+        shell: bash .github/vorpal-shell.sh {0}
+{{- end }}
       {{- if .Generate }}
       - run: just generate
         shell: bash .github/vorpal-shell.sh {0}
       {{- end }}
+{{- if .Commands.GoCLI }}
+      - run: just build-notion-cli
+        shell: bash .github/vorpal-shell.sh {0}
+{{- end }}
       - run: just package "{{ .Name }}"
         shell: bash .github/vorpal-shell.sh {0}
+{{- if .Workflow.ArtifactName }}
+      - run: rm -rf {{ .Output }} && just export-site
+        shell: bash .github/vorpal-shell.sh {0}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: {{ .YAMLQuote .Workflow.ArtifactName }}
+          path: {{ .YAMLQuote (printf "%s/" .Output) }}
+          if-no-files-found: error
+{{- end }}
+{{- range .Workflow.Deployments }}
+
+  deploy-{{ .Name }}:
+    if: {{ $.YAMLQuote ($.DeploymentJobIf .) }}
+    needs: build
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: {{ $.Runner }}
+    environment:
+      name: {{ $.YAMLQuote .Deploy.GithubEnvironment }}
+      url: {{ $.YAMLQuote .URL }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: {{ $.YAMLQuote $.Workflow.ArtifactName }}
+          path: {{ $.YAMLQuote $.Output }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: {{ $.YAMLQuote .Deploy.RoleARN }}
+          aws-region: {{ $.YAMLQuote .Deploy.Region }}
+          audience: sts.amazonaws.com
+      - run: aws s3 sync {{ $.Output }}/ {{ $.YAMLQuote .Bucket }} --delete --acl public-read
+      - run: aws cloudfront create-invalidation --distribution-id {{ $.YAMLQuote .DistributionID }} --paths "/*"
+{{- end }}

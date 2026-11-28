@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
@@ -67,16 +69,29 @@ var (
 
 	// typeScriptFrontendAuditLevels are the severities `bun audit
 	// --audit-level` accepts.
-	typeScriptFrontendAuditLevels = []string{"low", "moderate", "high", "critical"}
+	typeScriptFrontendAuditLevels            = []string{"low", "moderate", "high", "critical"}
+	typeScriptFrontendArtifactPattern        = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	typeScriptFrontendSecretPattern          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	typeScriptFrontendDeployConditionPattern = regexp.MustCompile(`^(github\.ref == 'refs/heads/[A-Za-z0-9._/-]+'|startsWith\(github\.ref, 'refs/tags/'\))$`)
+	typeScriptFrontendRoleARNPattern         = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@/_-]+$`)
+	typeScriptFrontendRegionPattern          = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)*-[0-9]+$`)
+	typeScriptFrontendBucketPattern          = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	typeScriptFrontendDistributionPattern    = regexp.MustCompile(`^[A-Z0-9]+$`)
+	typeScriptFrontendEnvironmentPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
 
 // TypeScriptFrontendConfig renders a static TypeScript frontend repository:
 // a bun project whose build script writes static files that Vorpal packages
-// as one artifact. It has no deploy job.
+// as one artifact. Static-site workflow behavior is opt-in.
 type TypeScriptFrontendConfig struct {
 	Config
 	// Scripts names the package.json scripts the justfile runs.
 	Scripts TypeScriptFrontendScripts `json:"scripts,omitempty" yaml:"scripts,omitempty"`
+	// Commands override package scripts with shell commands for projects that
+	// do not expose the conventional scripts.
+	Commands TypeScriptFrontendCommands `json:"commands,omitempty" yaml:"commands,omitempty"`
+	// Workflow opts into tag builds, static artifact handoff and deployments.
+	Workflow TypeScriptFrontendWorkflow `json:"workflow,omitempty" yaml:"workflow,omitempty"`
 	// Output is the directory the build script writes, relative to the
 	// repository root. It defaults to dist.
 	Output string `json:"output,omitempty" yaml:"output,omitempty"`
@@ -139,6 +154,68 @@ type TypeScriptFrontendScripts struct {
 	Typecheck string `json:"typecheck,omitempty" yaml:"typecheck,omitempty"`
 }
 
+// TypeScriptFrontendCommands are optional local shell commands.
+type TypeScriptFrontendCommands struct {
+	Build   string `json:"build,omitempty" yaml:"build,omitempty"`
+	Check   string `json:"check,omitempty" yaml:"check,omitempty"`
+	Serve   string `json:"serve,omitempty" yaml:"serve,omitempty"`
+	Preview string `json:"preview,omitempty" yaml:"preview,omitempty"`
+	YouTube string `json:"youtube,omitempty" yaml:"youtube,omitempty"`
+	GoCLI   string `json:"goCli,omitempty" yaml:"goCli,omitempty"`
+}
+
+// TypeScriptFrontendWorkflow opts a frontend into static-site workflow jobs.
+type TypeScriptFrontendWorkflow struct {
+	Tags                    []string                       `json:"tags,omitempty" yaml:"tags,omitempty"`
+	BuildOnForkPullRequests bool                           `json:"buildOnForkPullRequests,omitempty" yaml:"buildOnForkPullRequests,omitempty"`
+	ArtifactName            string                         `json:"artifactName,omitempty" yaml:"artifactName,omitempty"`
+	YouTubeRefreshCommand   string                         `json:"youtubeRefreshCommand,omitempty" yaml:"youtubeRefreshCommand,omitempty"`
+	YouTubeAPIKeySecret     string                         `json:"youtubeAPIKeySecret,omitempty" yaml:"youtubeAPIKeySecret,omitempty"`
+	YouTubeChannelIDSecret  string                         `json:"youtubeChannelIDSecret,omitempty" yaml:"youtubeChannelIDSecret,omitempty"`
+	Deployments             []TypeScriptFrontendDeployment `json:"deployments,omitempty" yaml:"deployments,omitempty"`
+}
+
+// TypeScriptFrontendDeployment describes one S3 and CloudFront target.
+type TypeScriptFrontendDeployment struct {
+	Name           string       `json:"name" yaml:"name"`
+	Deploy         DeployConfig `json:"deploy" yaml:"deploy"`
+	URL            string       `json:"url" yaml:"url"`
+	Bucket         string       `json:"bucket" yaml:"bucket"`
+	DistributionID string       `json:"distributionID" yaml:"distributionID"`
+}
+
+// CheckJobIf returns the default fork guard or the explicit opt-in condition.
+func (c TypeScriptFrontendConfig) CheckJobIf() string {
+	if c.Workflow.BuildOnForkPullRequests {
+		return "!cancelled()"
+	}
+	return c.ForkGuardedIf("")
+}
+
+// BuildJobIf returns the default fork guard or the explicit opt-in condition.
+func (c TypeScriptFrontendConfig) BuildJobIf() string {
+	if c.Workflow.BuildOnForkPullRequests {
+		return "!cancelled() && needs.check.result == 'success'"
+	}
+	return c.ForkGuardedIf("")
+}
+
+// NeedsWorkflowVorpalSetup reports whether the selected workflow runner needs
+// Vorpal installed before its generated shell can be used.
+func (c TypeScriptFrontendConfig) NeedsWorkflowVorpalSetup() bool {
+	return c.Config.Runner() != PrivateRunner
+}
+
+// DeploymentJobIf adds a mandatory push-only guard around the configured ref condition.
+func (c TypeScriptFrontendConfig) DeploymentJobIf(deployment TypeScriptFrontendDeployment) string {
+	return "github.event_name == 'push' && (" + deployment.Deploy.If + ")"
+}
+
+// YAMLQuote safely renders a string scalar as a double-quoted YAML value.
+func (c TypeScriptFrontendConfig) YAMLQuote(value string) string {
+	return strconv.Quote(value)
+}
+
 func NewTypeScriptFrontendConfig(c Config) TypeScriptFrontendConfig {
 	return TypeScriptFrontendConfig{
 		Config: c,
@@ -180,7 +257,7 @@ func (c TypeScriptFrontendConfig) SourceIncludes() []string {
 
 // SourceExcludes returns the paths no frontend source keeps: the build
 // output, so a local build never changes the artifact digest; node_modules,
-// which the build step installs from bun.lock; and the Vorpal config
+// which the build step installs from the app lockfile; and the Vorpal config
 // program, which the frontend build never reads.
 func (c TypeScriptFrontendConfig) SourceExcludes() []string {
 	excludes := []string{c.Output}
@@ -211,9 +288,9 @@ func (c TypeScriptFrontendConfig) validate() error {
 		field, script string
 		optional      bool
 	}{
-		{"scripts.build", c.Scripts.Build, false},
-		{"scripts.lint", c.Scripts.Lint, false},
-		{"scripts.typecheck", c.Scripts.Typecheck, false},
+		{"scripts.build", c.Scripts.Build, c.Commands.Build != ""},
+		{"scripts.lint", c.Scripts.Lint, c.Commands.Check != ""},
+		{"scripts.typecheck", c.Scripts.Typecheck, c.Commands.Check != ""},
 		{"scripts.test", c.Scripts.Test, true},
 	} {
 		if s.optional && s.script == "" {
@@ -243,6 +320,84 @@ func (c TypeScriptFrontendConfig) validate() error {
 	for _, line := range c.Generate {
 		if strings.ContainsAny(line, "\r\n") {
 			return fmt.Errorf("generate line %q contains a newline; list one shell line per entry", line)
+		}
+	}
+	for _, command := range []struct{ field, value string }{
+		{"commands.build", c.Commands.Build}, {"commands.check", c.Commands.Check},
+		{"commands.serve", c.Commands.Serve}, {"commands.preview", c.Commands.Preview},
+		{"commands.youtube", c.Commands.YouTube},
+		{"commands.goCli", c.Commands.GoCLI}, {"workflow.youtubeRefreshCommand", c.Workflow.YouTubeRefreshCommand},
+	} {
+		if strings.ContainsAny(command.value, "\r\n") {
+			return fmt.Errorf("%s contains a newline; use one shell command per field", command.field)
+		}
+	}
+	if (c.Workflow.YouTubeAPIKeySecret == "") != (c.Workflow.YouTubeChannelIDSecret == "") || (c.Workflow.YouTubeRefreshCommand != "" && c.Workflow.YouTubeAPIKeySecret == "") {
+		return fmt.Errorf("workflow.youtubeRefreshCommand requires both YouTube secret names")
+	}
+	if c.Workflow.YouTubeRefreshCommand == "" && (c.Workflow.YouTubeAPIKeySecret != "" || c.Workflow.YouTubeChannelIDSecret != "") {
+		return fmt.Errorf("workflow YouTube secret names require youtubeRefreshCommand")
+	}
+	for _, secret := range []struct{ field, value string }{
+		{"workflow.youtubeAPIKeySecret", c.Workflow.YouTubeAPIKeySecret},
+		{"workflow.youtubeChannelIDSecret", c.Workflow.YouTubeChannelIDSecret},
+	} {
+		if secret.value != "" && !typeScriptFrontendSecretPattern.MatchString(secret.value) {
+			return fmt.Errorf("%s %q must be a GitHub secret identifier", secret.field, secret.value)
+		}
+	}
+	if c.Workflow.ArtifactName != "" && !typeScriptFrontendArtifactPattern.MatchString(c.Workflow.ArtifactName) {
+		return fmt.Errorf("workflow.artifactName %q must contain only letters, digits, dot, underscore or hyphen", c.Workflow.ArtifactName)
+	}
+	if len(c.Workflow.Deployments) > 0 && c.Workflow.ArtifactName == "" {
+		return fmt.Errorf("workflow.artifactName is required when deployments are configured")
+	}
+	for _, tag := range c.Workflow.Tags {
+		if tag == "" || strings.ContainsAny(tag, "\r\n\x00") {
+			return fmt.Errorf("workflow.tags entries must be non-empty single-line patterns")
+		}
+	}
+	names := make(map[string]struct{}, len(c.Workflow.Deployments))
+	buckets := make(map[string]struct{}, len(c.Workflow.Deployments))
+	distributions := make(map[string]struct{}, len(c.Workflow.Deployments))
+	for _, deployment := range c.Workflow.Deployments {
+		if !goServiceNamePattern.MatchString(deployment.Name) {
+			return fmt.Errorf("workflow deployment name %q is invalid", deployment.Name)
+		}
+		if _, exists := names[deployment.Name]; exists {
+			return fmt.Errorf("workflow deployment name %q is duplicated", deployment.Name)
+		}
+		names[deployment.Name] = struct{}{}
+		if !typeScriptFrontendDeployConditionPattern.MatchString(deployment.Deploy.If) {
+			return fmt.Errorf("workflow deployment %q if must constrain github.ref to a branch or tag push", deployment.Name)
+		}
+		if !typeScriptFrontendEnvironmentPattern.MatchString(deployment.Deploy.Environment) || !typeScriptFrontendEnvironmentPattern.MatchString(deployment.Deploy.GithubEnvironment) {
+			return fmt.Errorf("workflow deployment %q requires valid deploy and GitHub environment names", deployment.Name)
+		}
+		if !typeScriptFrontendRoleARNPattern.MatchString(deployment.Deploy.RoleARN) {
+			return fmt.Errorf("workflow deployment %q roleArn is invalid", deployment.Name)
+		}
+		if !typeScriptFrontendRegionPattern.MatchString(deployment.Deploy.Region) {
+			return fmt.Errorf("workflow deployment %q region is invalid", deployment.Name)
+		}
+		bucketURL, err := url.Parse(deployment.Bucket)
+		if err != nil || bucketURL.Scheme != "s3" || !typeScriptFrontendBucketPattern.MatchString(bucketURL.Host) || bucketURL.Path != "/" && bucketURL.Path != "" || bucketURL.RawQuery != "" || bucketURL.Fragment != "" {
+			return fmt.Errorf("workflow deployment %q bucket must identify only an S3 bucket", deployment.Name)
+		}
+		if !typeScriptFrontendDistributionPattern.MatchString(deployment.DistributionID) {
+			return fmt.Errorf("workflow deployment %q distributionID is invalid", deployment.Name)
+		}
+		if _, exists := buckets[bucketURL.Host]; exists {
+			return fmt.Errorf("workflow deployment bucket %q is duplicated", bucketURL.Host)
+		}
+		buckets[bucketURL.Host] = struct{}{}
+		if _, exists := distributions[deployment.DistributionID]; exists {
+			return fmt.Errorf("workflow deployment distributionID %q is duplicated", deployment.DistributionID)
+		}
+		distributions[deployment.DistributionID] = struct{}{}
+		deployURL, err := url.Parse(deployment.URL)
+		if err != nil || deployURL.Scheme != "https" || deployURL.Host == "" || deployURL.User != nil || deployURL.RawQuery != "" || deployURL.Fragment != "" {
+			return fmt.Errorf("workflow deployment %q url must be an HTTPS URL without credentials, query or fragment", deployment.Name)
 		}
 	}
 
