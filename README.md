@@ -759,11 +759,13 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   update its app lock. From the app root, after SDK tooling is added, use the
   pinned Bun 1.4.4 to create or update the text lock from that app's manifest
   and verify the frozen install:
+
   ```sh
   bun add --dev @altf4llc/vorpal-sdk@0.6.0
   bun install --save-text-lockfile --lockfile-only
   bun install --frozen-lockfile
   ```
+
   Commit the app's own `bun.lock` and include it in `vorpal.includes`; do not
   copy another app's Bun lock. Do not generate `Vorpal.lock` locally; copy it
   from a repository using the same Vorpal SDK version.
