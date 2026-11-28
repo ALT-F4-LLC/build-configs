@@ -261,7 +261,8 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 	}
 	for _, want := range []string{
 		"tags:", "      - \"*\"", "!cancelled()", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc",
-		"name: \"astro-dist\"", "path: \"dist/\"", "rm -rf dist && just export-site", "actions/download-artifact@v4",
+		"name: \"astro-dist\"", "path: \"dist/\"", "rm -rf dist && just export-site",
+		"actions/upload-artifact@v7", "actions/download-artifact@v8", "aws-actions/configure-aws-credentials@v6",
 		"- run: just build-notion-cli",
 		"github.event_name == 'push'", "aws s3 sync dist/ \"s3://altf4llc-dev-blog-cdn/\" --delete --acl public-read",
 		"--distribution-id \"E1PSN19I6DHJXU\" --paths \"/*\"",

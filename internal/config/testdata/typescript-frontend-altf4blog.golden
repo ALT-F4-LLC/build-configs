@@ -100,7 +100,7 @@ jobs:
         shell: bash .github/vorpal-shell.sh {0}
       - run: rm -rf dist && just export-site
         shell: bash .github/vorpal-shell.sh {0}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: "astro-dist"
           path: "dist/"
@@ -117,11 +117,11 @@ jobs:
       name: "dev"
       url: "https://blog.dev.cdn.aws.altf4.cloud"
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: "astro-dist"
           path: "dist"
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: "arn:aws:iam::677459762413:role/altf4llc-gha-blog-actions"
           aws-region: "us-west-2"
@@ -140,11 +140,11 @@ jobs:
       name: "prod"
       url: "https://altf4.blog"
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: "astro-dist"
           path: "dist"
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: "arn:aws:iam::677459762413:role/altf4llc-gha-blog-actions"
           aws-region: "us-west-2"

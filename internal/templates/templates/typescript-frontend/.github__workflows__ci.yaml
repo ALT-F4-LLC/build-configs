@@ -88,7 +88,7 @@ jobs:
 {{- if .Workflow.ArtifactName }}
       - run: rm -rf {{ .Output }} && just export-site
         shell: bash .github/vorpal-shell.sh {0}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: {{ .YAMLQuote .Workflow.ArtifactName }}
           path: {{ .YAMLQuote (printf "%s/" .Output) }}
@@ -107,11 +107,11 @@ jobs:
       name: {{ $.YAMLQuote .Deploy.GithubEnvironment }}
       url: {{ $.YAMLQuote .URL }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: {{ $.YAMLQuote $.Workflow.ArtifactName }}
           path: {{ $.YAMLQuote $.Output }}
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: {{ $.YAMLQuote .Deploy.RoleARN }}
           aws-region: {{ $.YAMLQuote .Deploy.Region }}
