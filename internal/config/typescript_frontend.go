@@ -17,6 +17,11 @@ const TypeScriptFrontendName = "typescript-frontend"
 // the entrypoint Vorpal.toml names.
 const typeScriptFrontendVorpalProgram = "src/vorpal.ts"
 
+const (
+	typeScriptFrontendMainDeploymentCondition = "github.ref == 'refs/heads/main'"
+	typeScriptFrontendTagDeploymentCondition  = "startsWith(github.ref, 'refs/tags/')"
+)
+
 var (
 	// typeScriptFrontendScriptPattern bounds a package.json script name, which
 	// reaches justfile recipe bodies and the Vorpal program. It admits the
@@ -209,6 +214,12 @@ func (c TypeScriptFrontendConfig) NeedsWorkflowVorpalSetup() bool {
 // DeploymentJobIf adds a mandatory push-only guard around the configured ref condition.
 func (c TypeScriptFrontendConfig) DeploymentJobIf(deployment TypeScriptFrontendDeployment) string {
 	return "github.event_name == 'push' && (" + deployment.Deploy.If + ")"
+}
+
+// NeedsMainHeadCheck reports whether a deployment must still target the
+// current main commit before it is allowed to publish.
+func (c TypeScriptFrontendConfig) NeedsMainHeadCheck(deployment TypeScriptFrontendDeployment) bool {
+	return deployment.Deploy.If == typeScriptFrontendMainDeploymentCondition
 }
 
 // YAMLQuote safely renders a string scalar as a double-quoted YAML value.

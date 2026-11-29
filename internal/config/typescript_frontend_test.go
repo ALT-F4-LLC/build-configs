@@ -657,7 +657,12 @@ type typeScriptFrontendWorkflow struct {
 		Permissions map[string]string `yaml:"permissions"`
 		RunsOn      string            `yaml:"runs-on"`
 		Environment any               `yaml:"environment"`
-		Steps       []scanJobsStep    `yaml:"steps"`
+		Concurrency struct {
+			Group            string `yaml:"group"`
+			CancelInProgress bool   `yaml:"cancel-in-progress"`
+			Queue            string `yaml:"queue"`
+		} `yaml:"concurrency"`
+		Steps []scanJobsStep `yaml:"steps"`
 	} `yaml:"jobs"`
 }
 

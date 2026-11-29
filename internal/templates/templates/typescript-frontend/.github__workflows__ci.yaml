@@ -106,18 +106,36 @@ jobs:
     environment:
       name: {{ $.YAMLQuote .Deploy.GithubEnvironment }}
       url: {{ $.YAMLQuote .URL }}
-    steps:
+    # GitHub queues by wait-start time, not tag/version or dispatch order.
+    concurrency:
+      group: {{ $.YAMLQuote (printf "deploy-%s" .Name) }}
+      cancel-in-progress: false
+      queue: max
+    steps:{{ if $.NeedsMainHeadCheck . }}
+      - uses: actions/checkout@v7
+        id: main-head
+        with:
+          ref: main
+          path: .main-head
+          persist-credentials: false
+{{- end }}
       - name: Clean deployment artifact destination
         run: rm -rf {{ $.Output }}
       - uses: actions/download-artifact@v8
         with:
           name: {{ $.YAMLQuote $.Workflow.ArtifactName }}
           path: {{ $.YAMLQuote $.Output }}
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: aws-actions/configure-aws-credentials@v6{{ if $.NeedsMainHeadCheck . }}
+        if: steps.main-head.outputs.commit == github.sha
+{{- end }}
         with:
           role-to-assume: {{ $.YAMLQuote .Deploy.RoleARN }}
           aws-region: {{ $.YAMLQuote .Deploy.Region }}
           audience: sts.amazonaws.com
-      - run: aws s3 sync {{ $.Output }}/ {{ $.YAMLQuote .Bucket }} --delete --acl public-read
-      - run: aws cloudfront create-invalidation --distribution-id {{ $.YAMLQuote .DistributionID }} --paths "/*"
+      - run: aws s3 sync {{ $.Output }}/ {{ $.YAMLQuote .Bucket }} --delete --acl public-read{{ if $.NeedsMainHeadCheck . }}
+        if: steps.main-head.outputs.commit == github.sha
+{{- end }}
+      - run: aws cloudfront create-invalidation --distribution-id {{ $.YAMLQuote .DistributionID }} --paths "/*"{{ if $.NeedsMainHeadCheck . }}
+        if: steps.main-head.outputs.commit == github.sha
+{{- end }}
 {{- end }}

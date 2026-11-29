@@ -116,7 +116,18 @@ jobs:
     environment:
       name: "dev"
       url: "https://blog.dev.cdn.aws.altf4.cloud"
+    # GitHub queues by wait-start time, not tag/version or dispatch order.
+    concurrency:
+      group: "deploy-dev"
+      cancel-in-progress: false
+      queue: max
     steps:
+      - uses: actions/checkout@v7
+        id: main-head
+        with:
+          ref: main
+          path: .main-head
+          persist-credentials: false
       - name: Clean deployment artifact destination
         run: rm -rf dist
       - uses: actions/download-artifact@v8
@@ -124,12 +135,15 @@ jobs:
           name: "astro-dist"
           path: "dist"
       - uses: aws-actions/configure-aws-credentials@v6
+        if: steps.main-head.outputs.commit == github.sha
         with:
           role-to-assume: "arn:aws:iam::677459762413:role/altf4llc-gha-blog-actions"
           aws-region: "us-west-2"
           audience: sts.amazonaws.com
       - run: aws s3 sync dist/ "s3://altf4llc-dev-blog-cdn/" --delete --acl public-read
+        if: steps.main-head.outputs.commit == github.sha
       - run: aws cloudfront create-invalidation --distribution-id "E1F2VJLV7XTR56" --paths "/*"
+        if: steps.main-head.outputs.commit == github.sha
 
   deploy-prod:
     if: "github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/'))"
@@ -141,6 +155,11 @@ jobs:
     environment:
       name: "prod"
       url: "https://altf4.blog"
+    # GitHub queues by wait-start time, not tag/version or dispatch order.
+    concurrency:
+      group: "deploy-prod"
+      cancel-in-progress: false
+      queue: max
     steps:
       - name: Clean deployment artifact destination
         run: rm -rf dist
