@@ -117,6 +117,8 @@ jobs:
       name: "dev"
       url: "https://blog.dev.cdn.aws.altf4.cloud"
     steps:
+      - name: Clean deployment artifact destination
+        run: rm -rf dist
       - uses: actions/download-artifact@v8
         with:
           name: "astro-dist"
@@ -140,6 +142,8 @@ jobs:
       name: "prod"
       url: "https://altf4.blog"
     steps:
+      - name: Clean deployment artifact destination
+        run: rm -rf dist
       - uses: actions/download-artifact@v8
         with:
           name: "astro-dist"
