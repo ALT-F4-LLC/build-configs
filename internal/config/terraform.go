@@ -54,6 +54,11 @@ func (c TerraformConfig) DevTools() []string {
 	return resolveTools(defaults, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
 }
 
+// VorpalSourceIncludes returns the inputs used to build the generated Vorpal program.
+func (TerraformConfig) VorpalSourceIncludes() []string {
+	return terraformVorpalSourceIncludes()
+}
+
 func NewGitHubConfig() GitHubConfig {
 	return GitHubConfig{
 		Env: map[string]string{},

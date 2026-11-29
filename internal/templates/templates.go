@@ -81,7 +81,16 @@ func RenderTemplates(in RenderMap, context any) (map[string]string, error) {
 
 	for tmpl, set := range in {
 		for _, tmplPath := range set {
-			out, err := RenderTemplate(tmpl, tmplPath, context)
+			templateContext := context
+			if tmpl == VorpalCommonTemplates && tmplPath == ".envrc" {
+				var err error
+				templateContext, err = vorpalEnvrcContext(context)
+				if err != nil {
+					return files, err
+				}
+			}
+
+			out, err := RenderTemplate(tmpl, tmplPath, templateContext)
 			if err != nil {
 				return files, err
 			}

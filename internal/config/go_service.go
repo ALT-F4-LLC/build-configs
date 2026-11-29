@@ -150,6 +150,11 @@ func (c GoServiceConfig) SourceIncludes() []string {
 	return goServiceDefaultSourceIncludes
 }
 
+// VorpalSourceIncludes returns the inputs used to build the generated Vorpal program.
+func (GoServiceConfig) VorpalSourceIncludes() []string {
+	return []string{"cmd/vorpal", "go.mod", "go.sum", "internal/vorpal"}
+}
+
 // ImageArtifact returns the Vorpal artifact name of the OCI image, which is
 // also the image name and `latest` tag inside its tarball.
 func (c GoServiceConfig) ImageArtifact() string {

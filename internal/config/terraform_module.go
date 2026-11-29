@@ -26,6 +26,11 @@ func (c TerraformModuleConfig) DevTools() []string {
 	return resolveTools(defaults, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
 }
 
+// VorpalSourceIncludes returns the inputs used to build the generated Vorpal program.
+func (TerraformModuleConfig) VorpalSourceIncludes() []string {
+	return terraformVorpalSourceIncludes()
+}
+
 type TerraformModuleConfig struct {
 	Config
 	Vorpal TerraformModuleVorpalConfig `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
