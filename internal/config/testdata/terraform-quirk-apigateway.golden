@@ -119,15 +119,19 @@ jobs:
                 elif ($a | index("create")) then "Create"
                 elif ($a | index("delete")) then "Destroy"
                 elif ($a | index("update")) then "Update"
+                elif ($a | index("no-op")) and (.previous_address != null) then "Move"
                 else empty end;
-            [.resource_changes[]? | {address: .address, action: action}] as $changes
+            [.resource_changes[]? | {address: .address, previous_address: .previous_address, action: action}] as $changes
             | if ($changes | length) == 0 then "No resource changes."
               else
                 "| Action | Resource |",
                 "| --- | --- |",
-                ($changes[] | "| \(.action) | `\(.address)` |"),
+                ($changes[] | if .previous_address != null
+                  then "| \(.action) | `\(.previous_address)` → `\(.address)` |"
+                  else "| \(.action) | `\(.address)` |"
+                  end),
                 "",
-                (["Create", "Update", "Replace", "Destroy"][] as $kind
+                (["Create", "Update", "Replace", "Destroy", "Move"][] as $kind
                   | "- \($kind): \([$changes[] | select(.action == $kind)] | length)")
               end'
         } > plan-summary.md
@@ -166,8 +170,14 @@ jobs:
             repo,
             issue_number,
           });
-          const existing = comments.find((comment) =>
-            comment.user.type === 'Bot' && comment.body.includes('<!-- terraform-plan-summary -->'));
+          const findExistingPlanComment = (comments) =>
+            comments.find((comment) =>
+              comment.user.type === 'Bot' && comment.body.includes('<!-- terraform-plan-summary -->')) ||
+            comments.find((comment) =>
+              comment.user.type === 'Bot' &&
+              comment.user.login === 'github-actions[bot]' &&
+              comment.body.startsWith('## \u{1F4CB} Terraform Plan Summary'));
+          const existing = findExistingPlanComment(comments);
           if (existing) {
             await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
           } else {

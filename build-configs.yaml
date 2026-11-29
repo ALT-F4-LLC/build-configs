@@ -2,3 +2,7 @@
 name: build-configs
 template: go-cobra-cli
 visibility: public
+parameters:
+  vorpal:
+    tools:
+      - bun:1.4.4
