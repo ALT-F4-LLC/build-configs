@@ -1,0 +1,53 @@
+---
+name: altf4-blog
+template: typescript-frontend
+visibility: private
+parameters:
+  commands:
+    build: bun --bun ./node_modules/astro/astro.js check && bun --bun ./node_modules/astro/astro.js build
+    check: bun --bun ./node_modules/astro/astro.js check
+    serve: bun --bun ./node_modules/astro/astro.js dev
+    preview: bun --bun ./node_modules/astro/astro.js preview
+    youtube: bun --bun scripts/youtube.cjs
+    goCli: go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion
+  workflow:
+    tags:
+      - '*'
+    buildOnForkPullRequests: true
+    artifactName: astro-dist
+    youtubeRefreshCommand: just update-youtube-json
+    youtubeAPIKeySecret: YOUTUBE_DATA_API_KEY
+    youtubeChannelIDSecret: YOUTUBE_DATA_CHANNEL_ID
+    deployments:
+      - name: dev
+        deploy:
+          if: "github.ref == 'refs/heads/main'"
+          environment: dev
+          githubEnvironment: dev
+          roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-blog-actions
+          region: us-west-2
+        url: https://blog.dev.cdn.aws.altf4.cloud
+        bucket: s3://altf4llc-dev-blog-cdn/
+        distributionID: E1F2VJLV7XTR56
+      - name: prod
+        deploy:
+          if: "startsWith(github.ref, 'refs/tags/')"
+          environment: prod
+          githubEnvironment: prod
+          roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-blog-actions
+          region: us-west-2
+        url: https://altf4.blog
+        bucket: s3://altf4llc-prod-blog-cdn/
+        distributionID: E1PSN19I6DHJXU
+  vorpal:
+    tools:
+      - go:1.27.4
+    includes:
+      - astro.config.mjs
+      - bun.lock
+      - package-lock.json
+      - package.json
+      - public
+      - src
+      - tailwind.config.cjs
+      - tsconfig.json

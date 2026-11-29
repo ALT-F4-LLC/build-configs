@@ -694,9 +694,12 @@ or later for a build that attaches the private module credential, as
 such as a Vite single-page app. A `package.json` build script writes static
 files, and Vorpal packages that output directory as one artifact called
 `<name>`. It follows `go-service`'s conventions for the fork guard,
-permissions and scans, and has no deploy or publish job. The name must be
-lowercase letters, digits, `_` and `-`. See
-[`examples/typescript-frontend`](./examples/typescript-frontend/build-configs.yaml).
+permissions and scans, with no deploy or publish jobs by default. The opt-in
+workflow settings below can add static-site artifact handoff and deployment.
+The repository name must be lowercase letters, digits, `_` and `-`. See
+[`examples/typescript-frontend`](./examples/typescript-frontend/build-configs.yaml)
+and the opt-in Astro deployment example at
+[`examples/typescript-frontend-altf4blog`](./examples/typescript-frontend-altf4blog/build-configs.yaml).
 
 Like `terraform` and `terraform-module`, its Vorpal config program is TypeScript:
 `src/vorpal.ts`, with `language = "typescript"` in `Vorpal.toml`. Vorpal
@@ -710,10 +713,9 @@ upgrade that changes the SDK's bun leaves the build step on 1.4.4 and the
 development environment on the new version. Compiling the program runs
 `bun install --frozen-lockfile` over the whole `package.json` from the public
 npm registry, so any change to `package.json`, `bun.lock` or `tsconfig.json`
-recompiles it before the next dev shell or CI job. After the first
-`build-configs generate`, pin the sources in `Vorpal.lock` for every platform
-that builds, such as `vorpal prepare <name>` and
-`vorpal prepare --system x86_64-linux <name>`, and the same for `<name>-dev`.
+recompiles it before the next dev shell or CI job. Use a `Vorpal.lock` from a
+repository using the same SDK version; do not generate that lock locally. Keep
+the app's dependency lock sourced from its own manifest and lockfile.
 A repository that generated an earlier Go version keeps its
 `cmd/vorpal/main.go`; delete it.
 
@@ -727,7 +729,53 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   `scripts.typecheck` (default `typecheck`) and `scripts.test` (default
   unset) name `package.json` scripts. A name holds letters, digits, `:`,
   `.`, `_` and `-`. With `scripts.test` unset, no `test` recipe or CI step
-  renders.
+  renders. `commands.build` replaces the default build-script invocation;
+  `commands.check` replaces the lint and typecheck invocations. These are
+  single-line shell commands; the package sandbox supplies Bun but not Node/npm.
+  Use Bun-compatible commands such as `bunx` (and `bun --bun` where needed).
+  `npx` requires Node/npm to be installed separately and is not supplied by
+  the sandbox.
+- `commands.serve`, `commands.preview`, `commands.youtube` and `commands.goCli`
+  add local `serve`, `preview`, `update-youtube-json` and `build-notion-cli`
+  recipes. `preview` depends on `build`; the Go CLI is a separate build and is
+  not added to the static-site artifact. There is no generic app-lock update
+  recipe; lock maintenance remains repository-specific.
+- `workflow.tags`, `workflow.artifactName` and `workflow.deployments` opt in to
+  tag builds, a GitHub Actions artifact handoff, and S3/CloudFront deployment.
+  With `workflow.artifactName` set, CI builds a fresh output directory through
+  the generated `export-site` recipe before uploading it.
+  Each deployment uses a nested `deploy` block for the shared `DeployConfig`
+  ref condition, GitHub environment, OIDC role and region, plus a URL, S3
+  bucket and CloudFront distribution ID. Deploy jobs are push-only regardless
+  of the configured ref condition; they download the artifact, sync with
+  `--delete --acl public-read`, and invalidate `/*`. These settings do not
+  affect the default workflow. Dev and prod deployments serialize independently;
+  main deployments fail before artifact download if the current main SHA is
+  missing or no longer matches the run. All production tag deployments share a
+  queue, without semver sorting or latest-tag selection. GitHub orders by when
+  a run starts waiting, not dispatch time, and does not guarantee FIFO; `queue:
+  max` allows up to 100 pending runs and cancels additional runs when full.
+- `workflow.buildOnForkPullRequests: true` opts the frontend check/build jobs
+  out of the default fork guard. `workflow.youtubeRefreshCommand` runs only in
+  the build job and requires both configured secret names. The generated step
+  skips refresh when either secret is unavailable, leaving the tracked JSON
+  available to the build; it does not change secret availability or use
+  `pull_request_target`.
+- Application lock maintenance stays with the consuming repository; this
+  template installs with `bun install --frozen-lockfile` and does not create or
+  update its app lock. From the app root, after SDK tooling is added, use the
+  pinned Bun 1.4.4 to create or update the text lock from that app's manifest
+  and verify the frozen install:
+
+  ```sh
+  bun add --dev @altf4llc/vorpal-sdk@0.6.0
+  bun install --save-text-lockfile --lockfile-only
+  bun install --frozen-lockfile
+  ```
+
+  Commit the app's own `bun.lock` and include it in `vorpal.includes`; do not
+  copy another app's Bun lock. Do not generate `Vorpal.lock` locally; copy it
+  from a repository using the same Vorpal SDK version.
 - `output` (default `dist`) is the directory the build script writes,
   relative to the root.
 - `generate` lists shell lines for a `generate` recipe. `check` depends on

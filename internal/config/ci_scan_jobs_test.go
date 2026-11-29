@@ -10,9 +10,12 @@ import (
 )
 
 type scanJobsStep struct {
+	ID   string         `yaml:"id"`
+	Name string         `yaml:"name"`
 	If   string         `yaml:"if"`
 	Run  string         `yaml:"run"`
 	Uses string         `yaml:"uses"`
+	Env  map[string]any `yaml:"env"`
 	With map[string]any `yaml:"with"`
 }
 
