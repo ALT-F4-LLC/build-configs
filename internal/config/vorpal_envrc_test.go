@@ -45,6 +45,96 @@ func TestVorpalEnvrcWatchesDeclaredSourceInputs(t *testing.T) {
 	}
 }
 
+func TestVorpalEnvrcUsesRetainedManifestIncludes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	manifest := "language = \"typescript\"\n\n[source]\nincludes = [\"custom file.ts\", \"custom/generated\"]\n"
+	if err := os.WriteFile(".bcignore", []byte("Vorpal.toml\n"), 0o600); err != nil {
+		t.Fatalf("write .bcignore: %v", err)
+	}
+	if err := os.WriteFile("Vorpal.toml", []byte(manifest), 0o600); err != nil {
+		t.Fatalf("write retained Vorpal.toml: %v", err)
+	}
+
+	cfg := NewTerraformConfig(Config{Name: "example"})
+	files, err := templates.RenderTemplates(cfg.renderMap(), cfg)
+	if err != nil {
+		t.Fatalf("render templates: %v", err)
+	}
+	if err := templates.WriteFiles(files); err != nil {
+		t.Fatalf("write templates: %v", err)
+	}
+	envrc, err := os.ReadFile(".envrc")
+	if err != nil {
+		t.Fatalf("read .envrc: %v", err)
+	}
+	for _, input := range []string{"custom file.ts", "custom/generated", "Vorpal.toml", "Vorpal.lock"} {
+		watch := "watch_vorpal_input " + cfg.ShellQuotedPath(input)
+		if !strings.Contains(string(envrc), watch) {
+			t.Errorf(".envrc does not watch retained manifest input %q:\n%s", input, envrc)
+		}
+	}
+	if strings.Contains(string(envrc), "watch_vorpal_input 'bun.lock'") {
+		t.Errorf(".envrc kept template inputs instead of retained manifest inputs:\n%s", envrc)
+	}
+	gotManifest, err := os.ReadFile("Vorpal.toml")
+	if err != nil {
+		t.Fatalf("read retained Vorpal.toml: %v", err)
+	}
+	if string(gotManifest) != manifest {
+		t.Errorf("retained Vorpal.toml changed:\n%s", gotManifest)
+	}
+}
+
+func TestVorpalEnvrcUsesGeneratedManifestInputsByDefault(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("Vorpal.toml", []byte("not valid TOML = ["), 0o600); err != nil {
+		t.Fatalf("write existing Vorpal.toml: %v", err)
+	}
+
+	cfg := NewTerraformConfig(Config{Name: "example"})
+	files, err := templates.RenderTemplates(cfg.renderMap(), cfg)
+	if err != nil {
+		t.Fatalf("render generated manifest: %v", err)
+	}
+	envrc := files["./.envrc"]
+	for _, input := range []string{"bun.lock", "bunfig.toml", "package.json", "src/vorpal.ts", "tsconfig.json"} {
+		watch := "watch_vorpal_input " + cfg.ShellQuotedPath(input)
+		if !strings.Contains(envrc, watch) {
+			t.Errorf(".envrc does not watch generated input %q:\n%s", input, envrc)
+		}
+	}
+	if !strings.Contains(files["./Vorpal.toml"], "\"bun.lock\"") {
+		t.Errorf("generated Vorpal.toml changed its default source inputs:\n%s", files["./Vorpal.toml"])
+	}
+}
+
+func TestVorpalEnvrcRejectsMalformedRetainedManifest(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		manifest string
+		wantErr  string
+	}{
+		{name: "invalid TOML", manifest: "[source\nincludes = [", wantErr: "failed to parse retained Vorpal.toml"},
+		{name: "missing includes", manifest: "[source]\n", wantErr: "must define [source].includes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.WriteFile(".bcignore", []byte("Vorpal.toml\n"), 0o600); err != nil {
+				t.Fatalf("write .bcignore: %v", err)
+			}
+			if err := os.WriteFile("Vorpal.toml", []byte(tc.manifest), 0o600); err != nil {
+				t.Fatalf("write retained Vorpal.toml: %v", err)
+			}
+
+			cfg := NewTerraformConfig(Config{Name: "example"})
+			_, err := templates.RenderTemplates(cfg.renderMap(), cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("render error = %v, want error containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestVorpalEnvrcWatchesDirectoryContentsAndMissingInputs(t *testing.T) {
 	root := t.TempDir()
 	newlinePath := "src/line\nbreak.go"

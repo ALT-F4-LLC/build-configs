@@ -47,6 +47,10 @@ to skip templating:
 justfile
 ```
 
+If `Vorpal.toml` is listed, build-configs uses its `[source].includes` to
+generate the `.envrc` watches. Re-run `build-configs generate` after changing
+those inputs; the retained manifest must define `[source].includes`.
+
 ## Onboarding Terraform Repositories
 
 Add a `build-configs.yaml` at the repository root, then run
