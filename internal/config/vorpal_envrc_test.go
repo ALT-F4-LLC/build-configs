@@ -73,7 +73,7 @@ func TestVorpalEnvrcWatchesDirectoryContentsAndMissingInputs(t *testing.T) {
 	if !ok {
 		t.Fatalf(".envrc has no final use vorpal call:\n%s", envrc)
 	}
-	cmd := exec.Command("bash", "-c", "watch_file() { printf '%s\\0' \"$@\"; }\n"+watchSetup)
+	cmd := exec.Command("bash", "-c", "watch_file() { printf '%s\\0' \"$@\"; }\n"+watchSetup) //nolint:gosec // evaluates the watcher setup rendered by this test
 	cmd.Dir = root
 	output, err := cmd.CombinedOutput()
 	if err != nil {

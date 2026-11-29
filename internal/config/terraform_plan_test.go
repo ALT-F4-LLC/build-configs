@@ -133,7 +133,7 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	applyIndex, _ := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
 		return s.Run == "just apply"
 	})
-	if downloadIndex < 0 || initIndex < 0 || applyIndex < 0 || !(downloadIndex < initIndex && initIndex < applyIndex) {
+	if downloadIndex < 0 || initIndex < 0 || applyIndex < 0 || downloadIndex >= initIndex || initIndex >= applyIndex {
 		t.Fatalf("apply order: download %d, init %d, apply %d; want download < read-only init < apply", downloadIndex, initIndex, applyIndex)
 	}
 	if init.Shell != terraformCIVorpalShell {
