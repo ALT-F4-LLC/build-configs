@@ -159,10 +159,14 @@ jobs:
             repo,
             issue_number,
           });
-          const existing = comments.find((comment) =>
-            comment.user.type === 'Bot' && comment.body.includes('<!-- terraform-plan-summary -->')) ||
+          const findExistingPlanComment = (comments) =>
             comments.find((comment) =>
-              comment.user.type === 'Bot' && comment.body.includes('Terraform Plan Summary'));
+              comment.user.type === 'Bot' && comment.body.includes('<!-- terraform-plan-summary -->')) ||
+            comments.find((comment) =>
+              comment.user.type === 'Bot' &&
+              comment.user.login === 'github-actions[bot]' &&
+              comment.body.startsWith('## \u{1F4CB} Terraform Plan Summary'));
+          const existing = findExistingPlanComment(comments);
           if (existing) {
             await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
           } else {
