@@ -182,7 +182,7 @@ func TestTerraformWorkflowRunsJustThroughVorpalShellAfterCheckout(t *testing.T) 
 			wantRuns := map[string][]string{
 				"check": {"just secret-scan", "just check"},
 				"plan":  {"aws sts get-caller-identity", "just init", "just validate", "just plan", "render plan summary"},
-				"apply": {"aws sts get-caller-identity", "just init", "just apply"},
+				"apply": {"aws sts get-caller-identity", terraformApplyInitRun, "just apply"},
 			}
 			for name, want := range wantRuns {
 				job := wf.Jobs[name]

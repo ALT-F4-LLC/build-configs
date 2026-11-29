@@ -12,11 +12,13 @@ import (
 )
 
 const (
-	terraformPlanGroup = "${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}"
-	terraformPlanRun   = "just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
+	terraformPlanGroup    = "${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}"
+	terraformPlanRun      = "just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
+	terraformApplyInitRun = `TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init`
 )
 
 type terraformPlanJob struct {
+	Env         map[string]string `yaml:"env"`
 	Concurrency struct {
 		Group            string `yaml:"group"`
 		CancelInProgress bool   `yaml:"cancel-in-progress"`
@@ -128,7 +130,7 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 		return strings.HasPrefix(s.Uses, "actions/download-artifact@") && s.With["name"] == "tf-plan"
 	})
 	initIndex, init := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
-		return s.Run == "just init"
+		return s.Run == terraformApplyInitRun
 	})
 	applyIndex, _ := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
 		return s.Run == "just apply"
@@ -139,8 +141,11 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	if init.Shell != terraformCIVorpalShell {
 		t.Errorf("apply init shell = %q, want %q", init.Shell, terraformCIVorpalShell)
 	}
-	if got := init.Env["TF_CLI_ARGS_init"]; got != "-lockfile=readonly" {
-		t.Errorf("apply init TF_CLI_ARGS_init = %q, want -lockfile=readonly", got)
+	if _, ok := init.Env["TF_CLI_ARGS_init"]; ok {
+		t.Errorf("apply init step overrides inherited TF_CLI_ARGS_init with %q", init.Env["TF_CLI_ARGS_init"])
+	}
+	if _, ok := jobs["apply"].Env["TF_CLI_ARGS_init"]; ok {
+		t.Errorf("default apply job unexpectedly configures TF_CLI_ARGS_init = %q", jobs["apply"].Env["TF_CLI_ARGS_init"])
 	}
 	planInitIndex, planInit := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
 		return s.Run == "just init"
@@ -155,6 +160,28 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	justfile := terraformVorpalReadFile(t, "justfile")
 	if !strings.Contains(justfile, "init:\n    terraform init\n") || strings.Contains(justfile, "init-readonly:") {
 		t.Errorf("justfile must retain the existing init recipe without adding init-readonly:\n%s", justfile)
+	}
+}
+
+func TestTerraformApplyInitPreservesConfiguredArgs(t *testing.T) {
+	configured := "-backend-config='backend config/custom.hcl' -lockfile=write"
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"env": map[string]any{"TF_CLI_ARGS_init": configured},
+		},
+	})
+
+	if got := jobs["apply"].Env["TF_CLI_ARGS_init"]; got != configured {
+		t.Errorf("apply job TF_CLI_ARGS_init = %q, want %q", got, configured)
+	}
+	_, init := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
+		return s.Run == terraformApplyInitRun
+	})
+	if init.Run == "" {
+		t.Fatal("apply init step does not append readonly to inherited arguments")
+	}
+	if _, ok := init.Env["TF_CLI_ARGS_init"]; ok {
+		t.Errorf("apply init step overrides inherited TF_CLI_ARGS_init with %q", init.Env["TF_CLI_ARGS_init"])
 	}
 }
 

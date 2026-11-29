@@ -223,9 +223,7 @@ jobs:
         name: tf-plan
     - run: aws sts get-caller-identity
       shell: bash .github/vorpal-shell.sh {0}
-    - run: just init
-      env:
-        TF_CLI_ARGS_init: -lockfile=readonly
+    - run: TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init
       shell: bash .github/vorpal-shell.sh {0}
     - run: just apply
       {{- if .GitHub.AppToken }}
