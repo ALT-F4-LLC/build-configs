@@ -93,6 +93,7 @@ jobs:
           name: {{ .YAMLQuote .Workflow.ArtifactName }}
           path: {{ .YAMLQuote (printf "%s/" .Output) }}
           if-no-files-found: error
+          include-hidden-files: true
 {{- end }}
 {{- range .Workflow.Deployments }}
 
