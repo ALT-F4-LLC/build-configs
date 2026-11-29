@@ -160,6 +160,27 @@ func TestTerraformPlanCommentsOnPullRequests(t *testing.T) {
 	}
 }
 
+func TestTerraformPlanCommentPrefersMarkerWithLegacyFallback(t *testing.T) {
+	jobs := terraformPlanRender(t, nil)
+	_, comment := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/github-script@")
+	})
+	script := comment.With["script"]
+	marker := "comment.user.type === 'Bot' && comment.body.includes('<!-- terraform-plan-summary -->')"
+	legacy := "comment.user.type === 'Bot' && comment.body.includes('Terraform Plan Summary')"
+	markerIndex := strings.Index(script, marker)
+	legacyIndex := strings.Index(script, legacy)
+	if markerIndex < 0 || legacyIndex < 0 {
+		t.Fatalf("comment script lacks marked or legacy bot lookup:\n%s", script)
+	}
+	if markerIndex >= legacyIndex {
+		t.Errorf("legacy comment lookup precedes marked comment lookup:\n%s", script)
+	}
+	if !strings.Contains(script[markerIndex:legacyIndex], "||") {
+		t.Errorf("legacy lookup is not a fallback after the marked lookup:\n%s", script)
+	}
+}
+
 // pull-requests: write belongs to the plan job alone.
 func TestTerraformApplyCannotWritePullRequests(t *testing.T) {
 	terraformVorpalRender(t, nil)

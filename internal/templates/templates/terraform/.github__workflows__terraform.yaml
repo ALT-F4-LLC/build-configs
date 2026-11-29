@@ -156,7 +156,9 @@ jobs:
             issue_number,
           });
           const existing = comments.find((comment) =>
-            comment.user.type === 'Bot' && comment.body.includes('<!-- terraform-plan-summary -->'));
+            comment.user.type === 'Bot' && comment.body.includes('<!-- terraform-plan-summary -->')) ||
+            comments.find((comment) =>
+              comment.user.type === 'Bot' && comment.body.includes('Terraform Plan Summary'));
           if (existing) {
             await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
           } else {
