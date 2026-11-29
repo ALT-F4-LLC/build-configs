@@ -20,3 +20,10 @@ func TestConfigShellQuotedDevEnvironmentEscapesSingleQuotes(t *testing.T) {
 		t.Errorf("ShellQuotedDevEnvironment() = %q, want %q", got, want)
 	}
 }
+
+func TestConfigShellQuotedPathEscapesSingleQuotes(t *testing.T) {
+	const path = `src/a'$(touch unsafe)`
+	if got, want := (Config{}).ShellQuotedPath(path), `'src/a'\''$(touch unsafe)'`; got != want {
+		t.Errorf("ShellQuotedPath() = %q, want %q", got, want)
+	}
+}

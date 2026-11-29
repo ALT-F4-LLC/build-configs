@@ -106,6 +106,46 @@ func TestTerraformJustfilePlanForwardsArguments(t *testing.T) {
 	}
 }
 
+func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
+	jobs := terraformPlanRender(t, nil)
+
+	uploadIndex, upload := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == "tf-plan"
+	})
+	if uploadIndex < 0 {
+		t.Fatal("plan job has no tf-plan artifact upload")
+	}
+	for _, file := range []string{"terraform.tfplan", ".terraform.lock.hcl"} {
+		if !strings.Contains(upload.With["path"], file) {
+			t.Errorf("tf-plan artifact path %q does not include %q", upload.With["path"], file)
+		}
+	}
+	if got := upload.With["include-hidden-files"]; got != "true" {
+		t.Errorf("include-hidden-files = %q, want true", got)
+	}
+
+	downloadIndex, _ := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/download-artifact@") && s.With["name"] == "tf-plan"
+	})
+	initIndex, init := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
+		return s.Run == "just init-readonly"
+	})
+	applyIndex, _ := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
+		return s.Run == "just apply"
+	})
+	if downloadIndex < 0 || initIndex < 0 || applyIndex < 0 || !(downloadIndex < initIndex && initIndex < applyIndex) {
+		t.Fatalf("apply order: download %d, init %d, apply %d; want download < read-only init < apply", downloadIndex, initIndex, applyIndex)
+	}
+	if init.Shell != terraformCIVorpalShell {
+		t.Errorf("read-only init shell = %q, want %q", init.Shell, terraformCIVorpalShell)
+	}
+
+	justfile := terraformVorpalReadFile(t, "justfile")
+	if !strings.Contains(justfile, "init:\n    terraform init\n\ninit-readonly:\n    test -f .terraform.lock.hcl\n    terraform init -lockfile=readonly\n") {
+		t.Errorf("justfile does not retain normal init and add read-only init:\n%s", justfile)
+	}
+}
+
 // The plan job posts the summary and the full plan on pull requests only, with
 // jq (a default tool) rather than gawk, which no development environment has.
 func TestTerraformPlanCommentsOnPullRequests(t *testing.T) {

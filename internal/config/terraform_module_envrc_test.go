@@ -4,22 +4,33 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"strings"
 	"testing"
 )
 
-const terraformModuleEnvrcWant = hashNoticeLines + `use_vorpal() {
-    source "$(vorpal build --path 'demo-module-dev')/bin/activate"
+func assertTerraformModuleVorpalEnvrc(t *testing.T) {
+	t.Helper()
+	got := terraformModuleReadFile(t, ".envrc")
+	for _, want := range []string{
+		`source "$(vorpal build --path 'demo-module-dev')/bin/activate"`,
+		"watch_vorpal_input 'Vorpal.toml'",
+		"watch_vorpal_input 'Vorpal.lock'",
+		"watch_vorpal_input 'bun.lock'",
+		"use vorpal",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf(".envrc missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "flake") {
+		t.Errorf(".envrc still references flake:\n%s", got)
+	}
 }
-
-use vorpal
-`
 
 func TestTerraformModuleRendersVorpalEnvrc(t *testing.T) {
 	terraformModuleRenderTemp(t, "demo-module", nil)
 
-	if got := terraformModuleReadFile(t, ".envrc"); got != terraformModuleEnvrcWant {
-		t.Errorf(".envrc =\n%s\nwant\n%s", got, terraformModuleEnvrcWant)
-	}
+	assertTerraformModuleVorpalEnvrc(t)
 }
 
 func TestTerraformModuleRendersNoFlake(t *testing.T) {
@@ -35,9 +46,7 @@ func TestTerraformModuleRendersConfigWithLegacyProvidersKey(t *testing.T) {
 		"providers": []any{"aws"},
 	})
 
-	if got := terraformModuleReadFile(t, ".envrc"); got != terraformModuleEnvrcWant {
-		t.Errorf(".envrc with legacy providers key =\n%s\nwant\n%s", got, terraformModuleEnvrcWant)
-	}
+	assertTerraformModuleVorpalEnvrc(t)
 	if _, err := os.Stat("flake.nix"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("flake.nix stat error with legacy providers key = %v, want it absent", err)
 	}

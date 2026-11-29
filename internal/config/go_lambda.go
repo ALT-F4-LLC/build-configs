@@ -80,6 +80,15 @@ func (c GoLambdaConfig) DevTools() []string {
 	return resolveTools(defaults, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
 }
 
+// VorpalSourceIncludes returns the inputs used to build the generated Vorpal program.
+func (c GoLambdaConfig) VorpalSourceIncludes() []string {
+	includes := []string{"cmd/vorpal"}
+	if c.OpenAPI.Module != "" {
+		includes = append(includes, c.OpenAPI.Output)
+	}
+	return append(includes, "go.mod", "go.sum", "internal/vorpal")
+}
+
 func NewGoLambdaConfig(c Config) GoLambdaConfig {
 	return GoLambdaConfig{
 		Config:         c,

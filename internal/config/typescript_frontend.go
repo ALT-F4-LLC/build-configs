@@ -178,6 +178,11 @@ func (c TypeScriptFrontendConfig) SourceIncludes() []string {
 	return typeScriptFrontendDefaultSourceIncludes
 }
 
+// VorpalSourceIncludes returns the inputs used to build the generated Vorpal program.
+func (TypeScriptFrontendConfig) VorpalSourceIncludes() []string {
+	return terraformVorpalSourceIncludes()
+}
+
 // SourceExcludes returns the paths no frontend source keeps: the build
 // output, so a local build never changes the artifact digest; node_modules,
 // which the build step installs from bun.lock; and the Vorpal config

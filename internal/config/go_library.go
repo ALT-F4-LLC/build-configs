@@ -29,6 +29,11 @@ func (c GoLibraryConfig) DevTools() []string {
 	return resolveTools(goDefaultTools, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
 }
 
+// VorpalSourceIncludes returns the inputs used to build the generated Vorpal program.
+func (c GoLibraryConfig) VorpalSourceIncludes() []string {
+	return c.Vorpal.SourceIncludes
+}
+
 func NewGoLibraryConfig(c Config) GoLibraryConfig {
 	lint := NewGolangCiLintConfig()
 	lint.Exclude = []string{}

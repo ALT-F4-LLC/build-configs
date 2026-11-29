@@ -8,15 +8,20 @@ import (
 func TestGoCobraCliRendersVorpalEnvrc(t *testing.T) {
 	goCobraCliRenderTemp(t, nil)
 
-	want := hashNoticeLines + `use_vorpal() {
-    source "$(vorpal build --path 'demo-dev')/bin/activate"
-}
-
-use vorpal
-`
 	got := goCobraCliReadFile(t, ".envrc")
-	if got != want {
-		t.Errorf(".envrc =\n%s\nwant\n%s", got, want)
+	if !strings.HasPrefix(got, hashNoticeLines) {
+		t.Errorf(".envrc does not start with the generated notice:\n%s", got)
+	}
+	for _, want := range []string{
+		`source "$(vorpal build --path 'demo-dev')/bin/activate"`,
+		"watch_vorpal_input 'Vorpal.toml'",
+		"watch_vorpal_input 'Vorpal.lock'",
+		"watch_vorpal_input 'cmd/vorpal'",
+		"use vorpal",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf(".envrc missing %q:\n%s", want, got)
+		}
 	}
 	if strings.Contains(got, "flake") {
 		t.Errorf(".envrc mentions flake:\n%s", got)

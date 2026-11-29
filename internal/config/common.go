@@ -19,6 +19,10 @@ func vorpalCommonFiles() []string {
 	return []string{".envrc", vorpalShell}
 }
 
+func terraformVorpalSourceIncludes() []string {
+	return []string{"bun.lock", "bunfig.toml", "package.json", "src/vorpal.ts", "tsconfig.json"}
+}
+
 // makeVorpalShellExecutable sets the CI step shell to 0755, since
 // templates.WriteFiles writes every file 0644. A path listed in .bcignore is
 // left untouched, including any copy the repository keeps.

@@ -21,6 +21,10 @@ format:
 init:
     terraform init
 
+init-readonly:
+    test -f .terraform.lock.hcl
+    terraform init -lockfile=readonly
+
 secret-scan:
     gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD .
 

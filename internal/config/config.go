@@ -143,7 +143,16 @@ func (c Config) JSString(s string) (string, error) {
 // shell word, so generated scripts pass it to vorpal verbatim whatever
 // characters the name holds.
 func (c Config) ShellQuotedDevEnvironment() string {
-	return "'" + strings.ReplaceAll(c.DevEnvironment(), "'", `'\''`) + "'"
+	return shellQuote(c.DevEnvironment())
+}
+
+// ShellQuotedPath returns path as one POSIX single-quoted shell word.
+func (Config) ShellQuotedPath(path string) string {
+	return shellQuote(path)
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 var (

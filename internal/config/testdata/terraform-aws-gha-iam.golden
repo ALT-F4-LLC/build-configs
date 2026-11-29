@@ -8,6 +8,30 @@ use_vorpal() {
     source "$(vorpal build --path 'terraform-aws-gha-iam-dev')/bin/activate"
 }
 
+watch_vorpal_input() {
+    local input=$1
+    local file
+    local -a watch_paths
+
+    if [[ -d "$input" ]]; then
+        watch_paths=()
+        while IFS= read -r -d '' file; do
+            watch_paths+=("$file")
+        done < <(find "$input" -print0)
+        watch_file "${watch_paths[@]}"
+    else
+        watch_file "$input"
+    fi
+}
+
+watch_vorpal_input 'Vorpal.toml'
+watch_vorpal_input 'Vorpal.lock'
+watch_vorpal_input 'bun.lock'
+watch_vorpal_input 'bunfig.toml'
+watch_vorpal_input 'package.json'
+watch_vorpal_input 'src/vorpal.ts'
+watch_vorpal_input 'tsconfig.json'
+
 use vorpal
 -- out/.github/renovate.json --
 {
@@ -190,7 +214,10 @@ jobs:
     - uses: actions/upload-artifact@v7
       with:
         name: tf-plan
-        path: terraform.tfplan
+        path: |
+          terraform.tfplan
+          .terraform.lock.hcl
+        include-hidden-files: true
 
   apply:
     concurrency:
@@ -224,7 +251,7 @@ jobs:
         name: tf-plan
     - run: aws sts get-caller-identity
       shell: bash .github/vorpal-shell.sh {0}
-    - run: just init
+    - run: just init-readonly
       shell: bash .github/vorpal-shell.sh {0}
     - run: just apply
       env:
@@ -456,6 +483,10 @@ format:
 
 init:
     terraform init
+
+init-readonly:
+    test -f .terraform.lock.hcl
+    terraform init -lockfile=readonly
 
 secret-scan:
     gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD .
