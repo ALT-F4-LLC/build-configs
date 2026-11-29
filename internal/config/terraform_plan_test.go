@@ -218,7 +218,7 @@ process.stdout.write(existing ? existing.id : "none");
 			if err != nil {
 				t.Fatalf("marshal comments: %v", err)
 			}
-			cmd := exec.Command("node", "-e", program) //nolint:gosec // evaluates the matcher rendered by this test
+			cmd := exec.Command("bun", "-e", program) //nolint:gosec // evaluates the matcher rendered by this test
 			cmd.Stdin = bytes.NewReader(input)
 			got, err := cmd.CombinedOutput()
 			if err != nil {
