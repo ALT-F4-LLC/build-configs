@@ -243,7 +243,9 @@ jobs:
         name: tf-plan
     - run: aws sts get-caller-identity
       shell: bash .github/vorpal-shell.sh {0}
-    - run: just init-readonly
+    - run: just init
+      env:
+        TF_CLI_ARGS_init: -lockfile=readonly
       shell: bash .github/vorpal-shell.sh {0}
     - run: just apply
       shell: bash .github/vorpal-shell.sh {0}
@@ -473,10 +475,6 @@ format:
 
 init:
     terraform init
-
-init-readonly:
-    test -f .terraform.lock.hcl
-    terraform init -lockfile=readonly
 
 secret-scan:
     gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD .

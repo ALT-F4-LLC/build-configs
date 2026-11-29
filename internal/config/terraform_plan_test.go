@@ -128,21 +128,33 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 		return strings.HasPrefix(s.Uses, "actions/download-artifact@") && s.With["name"] == "tf-plan"
 	})
 	initIndex, init := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
-		return s.Run == "just init-readonly"
+		return s.Run == "just init"
 	})
 	applyIndex, _ := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
 		return s.Run == "just apply"
 	})
 	if downloadIndex < 0 || initIndex < 0 || applyIndex < 0 || downloadIndex >= initIndex || initIndex >= applyIndex {
-		t.Fatalf("apply order: download %d, init %d, apply %d; want download < read-only init < apply", downloadIndex, initIndex, applyIndex)
+		t.Fatalf("apply order: download %d, init %d, apply %d; want download < init < apply", downloadIndex, initIndex, applyIndex)
 	}
 	if init.Shell != terraformCIVorpalShell {
-		t.Errorf("read-only init shell = %q, want %q", init.Shell, terraformCIVorpalShell)
+		t.Errorf("apply init shell = %q, want %q", init.Shell, terraformCIVorpalShell)
+	}
+	if got := init.Env["TF_CLI_ARGS_init"]; got != "-lockfile=readonly" {
+		t.Errorf("apply init TF_CLI_ARGS_init = %q, want -lockfile=readonly", got)
+	}
+	planInitIndex, planInit := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return s.Run == "just init"
+	})
+	if planInitIndex < 0 {
+		t.Fatal("plan job has no init step")
+	}
+	if _, ok := planInit.Env["TF_CLI_ARGS_init"]; ok {
+		t.Errorf("plan init unexpectedly has TF_CLI_ARGS_init = %q", planInit.Env["TF_CLI_ARGS_init"])
 	}
 
 	justfile := terraformVorpalReadFile(t, "justfile")
-	if !strings.Contains(justfile, "init:\n    terraform init\n\ninit-readonly:\n    test -f .terraform.lock.hcl\n    terraform init -lockfile=readonly\n") {
-		t.Errorf("justfile does not retain normal init and add read-only init:\n%s", justfile)
+	if !strings.Contains(justfile, "init:\n    terraform init\n") || strings.Contains(justfile, "init-readonly:") {
+		t.Errorf("justfile must retain the existing init recipe without adding init-readonly:\n%s", justfile)
 	}
 }
 
