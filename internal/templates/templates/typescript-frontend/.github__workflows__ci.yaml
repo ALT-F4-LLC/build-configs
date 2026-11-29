@@ -119,6 +119,18 @@ jobs:
           ref: main
           path: .main-head
           persist-credentials: false
+      - name: Assert main deployment freshness
+        env:
+          MAIN_HEAD_SHA: ${{ "{{" }} steps.main-head.outputs.commit {{ "}}" }}
+        run: |
+          if [ -z "${MAIN_HEAD_SHA:-}" ]; then
+            printf '%s\n' "::error::Stale main deployment: current main SHA output is missing; refusing to deploy."
+            exit 1
+          fi
+          if [ "$MAIN_HEAD_SHA" != "$GITHUB_SHA" ]; then
+            printf '%s\n' "::error::Stale main deployment: run SHA '$GITHUB_SHA' does not match current main SHA '$MAIN_HEAD_SHA'; refusing to deploy."
+            exit 1
+          fi
 {{- end }}
       - name: Clean deployment artifact destination
         run: rm -rf {{ $.Output }}

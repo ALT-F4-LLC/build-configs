@@ -749,7 +749,12 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   bucket and CloudFront distribution ID. Deploy jobs are push-only regardless
   of the configured ref condition; they download the artifact, sync with
   `--delete --acl public-read`, and invalidate `/*`. These settings do not
-  affect the default workflow.
+  affect the default workflow. Dev and prod deployments serialize independently;
+  main deployments fail before artifact download if the current main SHA is
+  missing or no longer matches the run. All production tag deployments share a
+  queue, without semver sorting or latest-tag selection. GitHub orders by when
+  a run starts waiting, not dispatch time, and does not guarantee FIFO; `queue:
+  max` allows up to 100 pending runs and cancels additional runs when full.
 - `workflow.buildOnForkPullRequests: true` opts the frontend check/build jobs
   out of the default fork guard. `workflow.youtubeRefreshCommand` runs only in
   the build job and requires both configured secret names. The generated step

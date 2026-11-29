@@ -15,6 +15,7 @@ type scanJobsStep struct {
 	If   string         `yaml:"if"`
 	Run  string         `yaml:"run"`
 	Uses string         `yaml:"uses"`
+	Env  map[string]any `yaml:"env"`
 	With map[string]any `yaml:"with"`
 }
 

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -71,5 +73,70 @@ func TestTypeScriptFrontendDeploymentWorkflowPolicy(t *testing.T) {
 		if got := tc.runSHA == tc.mainSHA; got != tc.wantCurrent {
 			t.Errorf("freshness metadata run=%q main=%q: got %t, want %t", tc.runSHA, tc.mainSHA, got, tc.wantCurrent)
 		}
+	}
+}
+
+func TestTypeScriptFrontendMainDeploymentFreshnessAssertion(t *testing.T) {
+	typeScriptFrontendRender(t, typeScriptFrontendDeploymentTestConfig())
+	wf := typeScriptFrontendReadWorkflow(t)
+	dev := wf.Jobs["deploy-dev"]
+	checkoutIndex, assertionIndex, cleanupIndex := -1, -1, -1
+	var assertion scanJobsStep
+	for i, step := range dev.Steps {
+		if step.ID == "main-head" {
+			checkoutIndex = i
+		}
+		if step.Name == "Assert main deployment freshness" {
+			assertionIndex = i
+			assertion = step
+		}
+		if step.Name == "Clean deployment artifact destination" {
+			cleanupIndex = i
+		}
+	}
+	if checkoutIndex < 0 || assertionIndex <= checkoutIndex || cleanupIndex <= assertionIndex || assertion.If != "" {
+		t.Fatalf("main freshness step order/condition: checkout=%d assertion=%d cleanup=%d if=%q", checkoutIndex, assertionIndex, cleanupIndex, assertion.If)
+	}
+	if got := assertion.Env["MAIN_HEAD_SHA"]; got != "${{ steps.main-head.outputs.commit }}" {
+		t.Fatalf("MAIN_HEAD_SHA env = %v", got)
+	}
+	for _, step := range wf.Jobs["deploy-prod"].Steps {
+		if step.Name == "Assert main deployment freshness" {
+			t.Fatal("tag deployment unexpectedly has a main freshness assertion")
+		}
+	}
+
+	for _, tc := range []struct {
+		name          string
+		runSHA        string
+		mainSHA       string
+		missingMain   bool
+		wantError     bool
+		wantErrorText string
+	}{
+		{name: "matching SHA", runSHA: "commit-b", mainSHA: "commit-b"},
+		{name: "stale SHA", runSHA: "commit-a", mainSHA: "commit-b", wantError: true, wantErrorText: "run SHA 'commit-a' does not match current main SHA 'commit-b'"},
+		{name: "missing main SHA", runSHA: "commit-a", missingMain: true, wantError: true, wantErrorText: "current main SHA output is missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("bash", "-euo", "pipefail", "-c", assertion.Run) //nolint:gosec // generated assertion is fixed by the template
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_SHA=" + tc.runSHA}
+			if !tc.missingMain {
+				cmd.Env = append(cmd.Env, "MAIN_HEAD_SHA="+tc.mainSHA)
+			}
+			output, err := cmd.CombinedOutput()
+			if tc.wantError {
+				if err == nil {
+					t.Fatalf("freshness assertion succeeded; want failure (%s)", tc.wantErrorText)
+				}
+				if !strings.Contains(string(output), tc.wantErrorText) {
+					t.Fatalf("freshness assertion output = %q; want %q", output, tc.wantErrorText)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("freshness assertion: %v\n%s", err, output)
+			}
+		})
 	}
 }
