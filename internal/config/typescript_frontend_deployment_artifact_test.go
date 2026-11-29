@@ -82,7 +82,7 @@ func TestTypeScriptFrontendDeploymentArtifactStartsClean(t *testing.T) {
 		t.Errorf("stale artifact remains: %v", err)
 	}
 	for path, want := range map[string]string{"index.html": "new homepage", ".well-known/security.txt": "new policy"} {
-		got, err := os.ReadFile(filepath.Join(dist, filepath.FromSlash(path)))
+		got, err := os.ReadFile(filepath.Join(dist, filepath.FromSlash(path))) //nolint:gosec // reads mock artifacts written under the test's temporary dist
 		if err != nil || string(got) != want {
 			t.Errorf("mock artifact %s = %q, %v; want %q", path, got, err, want)
 		}
