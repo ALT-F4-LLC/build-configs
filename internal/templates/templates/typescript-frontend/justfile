@@ -6,7 +6,11 @@
 # build runs the package.json build script natively into {{ .Output }}/. CI
 # runs `package` instead.
 build: install
+{{- if .Commands.Build }}
+    {{ .Commands.Build }}
+{{- else }}
     bun --bun run {{ .Scripts.Build }}
+{{- end }}
 
 {{ if .Generate -}}
 generate: install
@@ -18,8 +22,37 @@ generate: install
 
 {{ end -}}
 check:{{ .CheckDeps }}
+{{- if .Commands.Check }}
+    {{ .Commands.Check }}
+{{- else }}
     bun --bun run {{ .Scripts.Lint }}
     bun --bun run {{ .Scripts.Typecheck }}
+{{- end }}
+
+{{ if .Commands.Serve -}}
+serve: install
+    {{ .Commands.Serve }}
+{{ end -}}
+
+{{ if .Commands.Preview -}}
+preview: build
+    {{ .Commands.Preview }}
+{{ end -}}
+
+{{ if .Workflow.ArtifactName -}}
+export-site: build
+    @true
+{{ end -}}
+
+{{ if .Commands.YouTube -}}
+update-youtube-json: install
+    {{ .Commands.YouTube }}
+{{ end -}}
+
+{{ if .Commands.GoCLI -}}
+build-notion-cli:
+    {{ .Commands.GoCLI }}
+{{ end -}}
 
 doc-validate:
     rumdl check --no-cache --deny-config-warnings .

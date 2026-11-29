@@ -49,7 +49,7 @@ const buildScript = [
   "set -euo pipefail",
   {{ .JSString (printf "pushd \"./source/%s\"" .Name) }},
   "bun install --frozen-lockfile",
-  {{ .JSString (printf "bun --bun run %s" .Scripts.Build) }},
+  {{ if .Commands.Build }}{{ .JSString .Commands.Build }}{{ else }}{{ .JSString (printf "bun --bun run %s" .Scripts.Build) }}{{ end }},
   {{ .JSString (printf "test -d \"%s\"" .Output) }},
   "mkdir -p \"$VORPAL_OUTPUT\"",
   {{ .JSString (printf "cp -R \"%s/.\" \"$VORPAL_OUTPUT/\"" .Output) }},
