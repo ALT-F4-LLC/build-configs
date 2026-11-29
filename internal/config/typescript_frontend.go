@@ -77,7 +77,7 @@ var (
 	typeScriptFrontendAuditLevels            = []string{"low", "moderate", "high", "critical"}
 	typeScriptFrontendArtifactPattern        = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	typeScriptFrontendSecretPattern          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	typeScriptFrontendDeployConditionPattern = regexp.MustCompile(`^(github\.ref == 'refs/heads/[A-Za-z0-9._/-]+'|startsWith\(github\.ref, 'refs/tags/'\))$`)
+	typeScriptFrontendDeployConditionPattern = regexp.MustCompile(`^(github\.ref == 'refs/heads/main'|startsWith\(github\.ref, 'refs/tags/'\))$`)
 	typeScriptFrontendRoleARNPattern         = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@/_-]+$`)
 	typeScriptFrontendRegionPattern          = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)*-[0-9]+$`)
 	typeScriptFrontendBucketPattern          = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
@@ -363,14 +363,22 @@ func (c TypeScriptFrontendConfig) validate() error {
 	if len(c.Workflow.Deployments) > 0 && c.Workflow.ArtifactName == "" {
 		return fmt.Errorf("workflow.artifactName is required when deployments are configured")
 	}
+	hasPositiveTagPattern := false
 	for _, tag := range c.Workflow.Tags {
-		if tag == "" || strings.ContainsAny(tag, "\r\n\x00") {
-			return fmt.Errorf("workflow.tags entries must be non-empty single-line patterns")
+		if tag == "" || tag == "!" || strings.ContainsAny(tag, " \t\r\n\x00") {
+			return fmt.Errorf("workflow.tags entries must be usable single-line patterns without whitespace")
 		}
+		if !strings.HasPrefix(tag, "!") {
+			hasPositiveTagPattern = true
+		}
+	}
+	if len(c.Workflow.Tags) > 0 && !hasPositiveTagPattern {
+		return fmt.Errorf("workflow.tags requires at least one positive tag pattern")
 	}
 	names := make(map[string]struct{}, len(c.Workflow.Deployments))
 	buckets := make(map[string]struct{}, len(c.Workflow.Deployments))
 	distributions := make(map[string]struct{}, len(c.Workflow.Deployments))
+	hasTagDeployment := false
 	for _, deployment := range c.Workflow.Deployments {
 		if !goServiceNamePattern.MatchString(deployment.Name) {
 			return fmt.Errorf("workflow deployment name %q is invalid", deployment.Name)
@@ -381,6 +389,9 @@ func (c TypeScriptFrontendConfig) validate() error {
 		names[deployment.Name] = struct{}{}
 		if !typeScriptFrontendDeployConditionPattern.MatchString(deployment.Deploy.If) {
 			return fmt.Errorf("workflow deployment %q if must constrain github.ref to a branch or tag push", deployment.Name)
+		}
+		if deployment.Deploy.If == typeScriptFrontendTagDeploymentCondition {
+			hasTagDeployment = true
 		}
 		if !typeScriptFrontendEnvironmentPattern.MatchString(deployment.Deploy.Environment) || !typeScriptFrontendEnvironmentPattern.MatchString(deployment.Deploy.GithubEnvironment) {
 			return fmt.Errorf("workflow deployment %q requires valid deploy and GitHub environment names", deployment.Name)
@@ -410,6 +421,9 @@ func (c TypeScriptFrontendConfig) validate() error {
 		if err != nil || deployURL.Scheme != "https" || deployURL.Host == "" || deployURL.User != nil || deployURL.RawQuery != "" || deployURL.Fragment != "" {
 			return fmt.Errorf("workflow deployment %q url must be an HTTPS URL without credentials, query or fragment", deployment.Name)
 		}
+	}
+	if hasTagDeployment && !hasPositiveTagPattern {
+		return fmt.Errorf("workflow tag deployments require workflow.tags with at least one positive tag pattern")
 	}
 
 	return nil

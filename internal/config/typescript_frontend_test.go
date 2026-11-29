@@ -260,11 +260,12 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"tags:", "      - \"*\"", "!cancelled()", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc",
+		"branches: [main]", "tags:", "      - \"*\"", "!cancelled()", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc",
 		"name: \"astro-dist\"", "path: \"dist/\"", "rm -rf dist && just export-site",
 		"actions/upload-artifact@v7", "actions/download-artifact@v8", "aws-actions/configure-aws-credentials@v6",
 		"- run: just build-notion-cli",
-		"github.event_name == 'push'", "aws s3 sync dist/ \"s3://altf4llc-dev-blog-cdn/\" --delete --acl public-read",
+		"github.event_name == 'push'", "github.ref == 'refs/heads/main'", "startsWith(github.ref, 'refs/tags/')",
+		"aws s3 sync dist/ \"s3://altf4llc-dev-blog-cdn/\" --delete --acl public-read",
 		"--distribution-id \"E1PSN19I6DHJXU\" --paths \"/*\"",
 	} {
 		if !strings.Contains(string(workflow), want) {
@@ -361,6 +362,20 @@ func TestTypeScriptFrontendWorkflowValidation(t *testing.T) {
 		want   string
 	}{
 		{"invalid ref condition", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].Deploy.If = "true" }, "if must constrain"},
+		{"non-main branch condition", func(c *TypeScriptFrontendConfig) {
+			c.Workflow.Deployments[0].Deploy.If = "github.ref == 'refs/heads/release'"
+		}, "if must constrain"},
+		{"tag condition without triggers", func(c *TypeScriptFrontendConfig) {
+			c.Workflow.Deployments[0].Deploy.If = typeScriptFrontendTagDeploymentCondition
+		}, "workflow.tags"},
+		{"blank tag pattern", func(c *TypeScriptFrontendConfig) {
+			c.Workflow.Deployments[0].Deploy.If = typeScriptFrontendTagDeploymentCondition
+			c.Workflow.Tags = []string{"   "}
+		}, "workflow.tags entries"},
+		{"negative-only tag patterns", func(c *TypeScriptFrontendConfig) {
+			c.Workflow.Deployments[0].Deploy.If = typeScriptFrontendTagDeploymentCondition
+			c.Workflow.Tags = []string{"!v*"}
+		}, "positive tag pattern"},
 		{"invalid role ARN", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].Deploy.RoleARN = "not-an-arn" }, "roleArn"},
 		{"invalid HTTPS URL", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].URL = "http://site.example" }, "HTTPS URL"},
 		{"invalid bucket URI", func(c *TypeScriptFrontendConfig) { c.Workflow.Deployments[0].Bucket = "s3://site-bucket/path" }, "S3 bucket"},
@@ -393,6 +408,15 @@ func TestTypeScriptFrontendWorkflowValidation(t *testing.T) {
 			}
 		})
 	}
+	t.Run("usable tag deployment", func(t *testing.T) {
+		cfg := base
+		cfg.Workflow.Deployments = slices.Clone(base.Workflow.Deployments)
+		cfg.Workflow.Deployments[0].Deploy.If = typeScriptFrontendTagDeploymentCondition
+		cfg.Workflow.Tags = []string{"v*", "!v0.*"}
+		if err := cfg.validate(); err != nil {
+			t.Fatalf("validate() error = %v", err)
+		}
+	})
 }
 
 // Render rejects a config whose names would break the generated shell, Go
