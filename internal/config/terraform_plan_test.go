@@ -181,6 +181,24 @@ func TestTerraformPlanCommentPrefersMarkerWithLegacyFallback(t *testing.T) {
 	}
 }
 
+func TestTerraformPlanSummaryReportsAddressMoves(t *testing.T) {
+	jobs := terraformPlanRender(t, nil)
+	_, render := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.Contains(s.Run, "terraform show -no-color terraform.tfplan > terraform-plan.txt")
+	})
+	for _, want := range []string{
+		`elif ($a | index("no-op")) and (.previous_address != null) then "Move"`,
+		`previous_address: .previous_address`,
+		`($changes[] | if .previous_address != null`,
+		`\(.previous_address) → \(.address)`,
+		`["Create", "Update", "Replace", "Destroy", "Move"]`,
+	} {
+		if !strings.Contains(render.Run, want) {
+			t.Errorf("render step lacks address-move handling %q:\n%s", want, render.Run)
+		}
+	}
+}
+
 // pull-requests: write belongs to the plan job alone.
 func TestTerraformApplyCannotWritePullRequests(t *testing.T) {
 	terraformVorpalRender(t, nil)
