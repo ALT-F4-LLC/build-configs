@@ -24,6 +24,7 @@ func main() {
 		"just:1.45.0",
 		"gitleaks:8.30.1",
 		"rumdl:0.3.2",
+		"bun:1.4.4",
 	} {
 		tool, err := ctx.FetchArtifactAlias(alias)
 		if err != nil {

@@ -1,6 +1,9 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -158,6 +161,188 @@ func TestTerraformPlanCommentsOnPullRequests(t *testing.T) {
 	if hasEmoji := regexp.MustCompile(`[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]`); hasEmoji.MatchString(renderStep.Run + script) {
 		t.Error("plan comment contains emoji")
 	}
+}
+
+func TestTerraformPlanCommentMatcherBehavior(t *testing.T) {
+	matcher := terraformPlanCommentMatcherJS(t)
+	program := matcher + `
+const comments = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const existing = findExistingPlanComment(comments);
+process.stdout.write(existing ? existing.id : "none");
+`
+	comment := func(id, login, body string) map[string]any {
+		return map[string]any{
+			"id":   id,
+			"user": map[string]any{"type": "Bot", "login": login},
+			"body": body,
+		}
+	}
+	cases := []struct {
+		name     string
+		comments []map[string]any
+		want     string
+	}{
+		{
+			name: "marked comment takes priority",
+			comments: []map[string]any{
+				comment("legacy", "github-actions[bot]", "## 📋 Terraform Plan Summary\n\nold plan"),
+				comment("marked", "github-actions[bot]", "<!-- terraform-plan-summary -->\n## Terraform Plan Summary"),
+			},
+			want: "marked",
+		},
+		{
+			name: "legacy GitHub Actions heading is matched",
+			comments: []map[string]any{
+				comment("legacy", "github-actions[bot]", "## 📋 Terraform Plan Summary\n\nold plan"),
+			},
+			want: "legacy",
+		},
+		{
+			name: "unrelated bot quoting the title is ignored",
+			comments: []map[string]any{
+				comment("other", "other-bot[bot]", "This bot quoted ## 📋 Terraform Plan Summary"),
+			},
+			want: "none",
+		},
+		{
+			name: "GitHub Actions bot quoting the title is ignored",
+			comments: []map[string]any{
+				comment("quote", "github-actions[bot]", "This comment quotes ## 📋 Terraform Plan Summary"),
+			},
+			want: "none",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input, err := json.Marshal(tc.comments)
+			if err != nil {
+				t.Fatalf("marshal comments: %v", err)
+			}
+			cmd := exec.Command("bun", "-e", program) //nolint:gosec // evaluates the matcher rendered by this test
+			cmd.Stdin = bytes.NewReader(input)
+			got, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("evaluate rendered matcher: %v\n%s", err, got)
+			}
+			if string(got) != tc.want {
+				t.Errorf("matched comment = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func terraformPlanCommentMatcherJS(t *testing.T) string {
+	t.Helper()
+	jobs := terraformPlanRender(t, nil)
+	_, comment := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/github-script@")
+	})
+	script := comment.With["script"]
+	startMarker := "const findExistingPlanComment = (comments) =>"
+	start := strings.Index(script, startMarker)
+	if start < 0 {
+		t.Fatalf("comment script lacks matcher:\n%s", script)
+	}
+	endMarker := "\nconst existing = findExistingPlanComment(comments);"
+	end := strings.Index(script[start:], endMarker)
+	if end < 0 {
+		t.Fatalf("comment script lacks matcher call:\n%s", script)
+	}
+	return script[start : start+end]
+}
+
+func TestTerraformPlanSummaryReportsAddressMoves(t *testing.T) {
+	cases := []struct {
+		name            string
+		address         string
+		previousAddress string
+		actions         []string
+		want            string
+	}{
+		{
+			name:            "address-only move",
+			address:         "module.new.aws_s3_bucket.example",
+			previousAddress: "aws_s3_bucket.example",
+			actions:         []string{"no-op"},
+			want: strings.Join([]string{
+				"| Action | Resource |",
+				"| --- | --- |",
+				"| Move | `aws_s3_bucket.example` → `module.new.aws_s3_bucket.example` |",
+				"",
+				"- Create: 0",
+				"- Update: 0",
+				"- Replace: 0",
+				"- Destroy: 0",
+				"- Move: 1",
+			}, "\n"),
+		},
+		{
+			name:            "move with an update",
+			address:         "module.new.aws_s3_bucket.example",
+			previousAddress: "aws_s3_bucket.example",
+			actions:         []string{"update"},
+			want: strings.Join([]string{
+				"| Action | Resource |",
+				"| --- | --- |",
+				"| Update | `aws_s3_bucket.example` → `module.new.aws_s3_bucket.example` |",
+				"",
+				"- Create: 0",
+				"- Update: 1",
+				"- Replace: 0",
+				"- Destroy: 0",
+				"- Move: 0",
+			}, "\n"),
+		},
+		{
+			name:    "no-op without address change remains empty",
+			address: "aws_s3_bucket.example",
+			actions: []string{"no-op"},
+			want:    "No resource changes.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			change := map[string]any{
+				"address": tc.address,
+				"change":  map[string]any{"actions": tc.actions},
+			}
+			if tc.previousAddress != "" {
+				change["previous_address"] = tc.previousAddress
+			}
+			plan, err := json.Marshal(map[string]any{"resource_changes": []any{change}})
+			if err != nil {
+				t.Fatalf("marshal plan: %v", err)
+			}
+			cmd := exec.Command("jq", "-r", terraformPlanSummaryJQ(t)) //nolint:gosec // evaluates the jq program rendered by this test
+			cmd.Stdin = bytes.NewReader(plan)
+			got, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("evaluate rendered plan summary: %v\n%s", err, got)
+			}
+			if strings.TrimSuffix(string(got), "\n") != tc.want {
+				t.Errorf("summary =\n%s\nwant\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+func terraformPlanSummaryJQ(t *testing.T) string {
+	t.Helper()
+	jobs := terraformPlanRender(t, nil)
+	_, render := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.Contains(s.Run, "terraform show -no-color terraform.tfplan > terraform-plan.txt")
+	})
+	startMarker := "terraform show -json terraform.tfplan | jq -r '"
+	start := strings.Index(render.Run, startMarker)
+	if start < 0 {
+		t.Fatalf("render step lacks jq summary program:\n%s", render.Run)
+	}
+	start += len(startMarker)
+	end := strings.Index(render.Run[start:], "'")
+	if end < 0 {
+		t.Fatalf("jq summary program has no closing quote:\n%s", render.Run)
+	}
+	return render.Run[start : start+end]
 }
 
 // pull-requests: write belongs to the plan job alone.
