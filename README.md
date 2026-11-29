@@ -731,8 +731,10 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   `.`, `_` and `-`. With `scripts.test` unset, no `test` recipe or CI step
   renders. `commands.build` replaces the default build-script invocation;
   `commands.check` replaces the lint and typecheck invocations. These are
-  single-line shell commands, useful for tools such as `bunx`/`npx` or projects
-  without lint/typecheck scripts.
+  single-line shell commands; the package sandbox supplies Bun but not Node/npm.
+  Use Bun-compatible commands such as `bunx` (and `bun --bun` where needed).
+  `npx` requires Node/npm to be installed separately and is not supplied by
+  the sandbox.
 - `commands.serve`, `commands.preview`, `commands.youtube` and `commands.goCli`
   add local `serve`, `preview`, `update-youtube-json` and `build-notion-cli`
   recipes. `preview` depends on `build`; the Go CLI is a separate build and is
