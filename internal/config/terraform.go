@@ -3,19 +3,37 @@ package config
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
 )
 
 const TerraformName = "terraform"
 
-// GitHubConfig holds the terraform workflow options. RunsOn overrides the
-// runner the repository's visibility picks; AppToken adds a GitHub App token
-// step to the plan and apply jobs.
+// GitHubConfig holds Terraform workflow options. RunsOn overrides the runner
+// the repository's visibility picks; Plan and Apply add job-specific settings,
+// and SerializePlans places every plan in the shared tf-lock group.
 type GitHubConfig struct {
-	AppToken bool              `json:"appToken,omitempty" yaml:"appToken,omitempty"`
-	Env      map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
-	RunsOn   string            `json:"runsOn,omitempty" yaml:"runsOn,omitempty"`
+	AppToken       bool              `json:"appToken,omitempty" yaml:"appToken,omitempty"`
+	Env            map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
+	Plan           GitHubJobConfig   `json:"plan,omitempty" yaml:"plan,omitempty"`
+	Apply          GitHubJobConfig   `json:"apply,omitempty" yaml:"apply,omitempty"`
+	RunsOn         string            `json:"runsOn,omitempty" yaml:"runsOn,omitempty"`
+	SerializePlans bool              `json:"serializePlans,omitempty" yaml:"serializePlans,omitempty"`
+}
+
+// GitHubJobConfig adds environment variables and run steps to a Terraform job.
+type GitHubJobConfig struct {
+	Env   map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
+	Steps []GitHubRunStep   `json:"steps,omitempty" yaml:"steps,omitempty"`
+}
+
+// GitHubRunStep is a named command step added to a Terraform job.
+type GitHubRunStep struct {
+	Name string            `json:"name,omitempty" yaml:"name,omitempty"`
+	Run  string            `json:"run" yaml:"run"`
+	Env  map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
 }
 
 type TerraformConfigRole struct {
@@ -26,10 +44,25 @@ type TerraformConfigRole struct {
 
 type TerraformConfig struct {
 	Config
-	GitHub   GitHubConfig          `json:"github,omitempty" yaml:"github,omitempty"`
-	Role     TerraformConfigRole   `json:"role,omitempty" yaml:"role,omitempty"`
-	Schedule *string               `json:"schedule,omitempty" yaml:"schedule,omitempty"`
-	Vorpal   TerraformVorpalConfig `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
+	GitHub   GitHubConfig            `json:"github,omitempty" yaml:"github,omitempty"`
+	Justfile TerraformJustfileConfig `json:"justfile,omitempty" yaml:"justfile,omitempty"`
+	Role     TerraformConfigRole     `json:"role,omitempty" yaml:"role,omitempty"`
+	Scaffold TerraformScaffoldConfig `json:"scaffold,omitempty" yaml:"scaffold,omitempty"`
+	Schedule *string                 `json:"schedule,omitempty" yaml:"schedule,omitempty"`
+	Vorpal   TerraformVorpalConfig   `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
+}
+
+// TerraformJustfileConfig customizes generated Terraform Just recipes.
+type TerraformJustfileConfig struct {
+	CheckRecipes       []string `json:"checkRecipes,omitempty" yaml:"checkRecipes,omitempty"`
+	PlanPrerequisites  []string `json:"planPrerequisites,omitempty" yaml:"planPrerequisites,omitempty"`
+	ApplyPrerequisites []string `json:"applyPrerequisites,omitempty" yaml:"applyPrerequisites,omitempty"`
+	ExtraRecipes       string   `json:"extraRecipes,omitempty" yaml:"extraRecipes,omitempty"`
+}
+
+// TerraformScaffoldConfig controls opt-in package metadata refreshes.
+type TerraformScaffoldConfig struct {
+	RefreshPackageMetadata bool `json:"refreshPackageMetadata,omitempty" yaml:"refreshPackageMetadata,omitempty"`
 }
 
 // terraformVorpalProgram is the TypeScript Vorpal config program the terraform
@@ -52,6 +85,78 @@ type TerraformVorpalConfig struct {
 func (c TerraformConfig) DevTools() []string {
 	defaults := append(slices.Clone(terraformDefaultTools), "terraform:"+c.Vorpal.TerraformVersion)
 	return resolveTools(defaults, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
+}
+
+// PlanCommand returns the generated plan command for the selected lock policy.
+func (c TerraformConfig) PlanCommand() string {
+	if c.GitHub.SerializePlans {
+		return "just plan"
+	}
+	return "just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
+}
+
+// YAMLQuote safely renders a value as a double-quoted YAML string.
+func (c TerraformConfig) YAMLQuote(value string) string {
+	return strconv.Quote(value)
+}
+
+// PlanJobEnv merges shared and plan-specific environment variables.
+func (c GitHubConfig) PlanJobEnv() map[string]string {
+	return mergeTerraformEnv(c.Env, c.Plan.Env)
+}
+
+// ApplyJobEnv merges shared and apply-specific environment variables.
+func (c GitHubConfig) ApplyJobEnv() map[string]string {
+	return mergeTerraformEnv(c.Env, c.Apply.Env)
+}
+
+func mergeTerraformEnv(shared, overlay map[string]string) map[string]string {
+	if len(shared) == 0 && len(overlay) == 0 {
+		return nil
+	}
+
+	merged := make(map[string]string, len(shared)+len(overlay))
+	for key, value := range shared {
+		merged[key] = value
+	}
+	for key, value := range overlay {
+		merged[key] = value
+	}
+	return merged
+}
+
+// CheckRecipeBlock returns the generated check recipe and its default command.
+func (c TerraformJustfileConfig) CheckRecipeBlock() string {
+	if len(c.CheckRecipes) == 0 {
+		return "check:\n    terraform fmt -check"
+	}
+	return "check: " + strings.Join(c.CheckRecipes, " ")
+}
+
+// PlanRecipeHeader returns the generated plan recipe header.
+func (c TerraformJustfileConfig) PlanRecipeHeader() string {
+	return "plan *ARGS" + terraformJustPrerequisites(c.PlanPrerequisites)
+}
+
+// ApplyRecipeHeader returns the generated apply recipe header.
+func (c TerraformJustfileConfig) ApplyRecipeHeader() string {
+	return "apply" + terraformJustPrerequisites(c.ApplyPrerequisites)
+}
+
+func terraformJustPrerequisites(prerequisites []string) string {
+	if len(prerequisites) == 0 {
+		return ":"
+	}
+	return ": " + strings.Join(prerequisites, " ")
+}
+
+// ExtraRecipesBlock returns configured recipes for appending to the justfile.
+func (c TerraformJustfileConfig) ExtraRecipesBlock() string {
+	recipes := strings.TrimSpace(c.ExtraRecipes)
+	if recipes == "" {
+		return ""
+	}
+	return "\n" + recipes
 }
 
 // VorpalSourceIncludes returns the inputs used to build the generated Vorpal program.
@@ -130,7 +235,7 @@ func (c TerraformConfig) Render() error {
 	}
 	files["./"+terraformVorpalProgram] = vorpalProgram
 
-	if err := addTerraformScaffold(files, c); err != nil {
+	if err := addTerraformScaffold(files, c, c.Scaffold.RefreshPackageMetadata); err != nil {
 		return err
 	}
 

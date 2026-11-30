@@ -24,6 +24,28 @@ func terraformScaffoldRender(t *testing.T, template, name string) {
 	}
 }
 
+func terraformScaffoldRenderWithParameters(t *testing.T, name string, parameters map[string]interface{}) {
+	t.Helper()
+
+	tpl, err := (Config{Name: name, Template: TerraformName, Parameters: parameters}).GetTemplater()
+	if err != nil {
+		t.Fatalf("GetTemplater: %v", err)
+	}
+	if err := tpl.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+}
+
+func terraformScaffoldRenderResult(t *testing.T, name string, parameters map[string]interface{}) error {
+	t.Helper()
+
+	tpl, err := (Config{Name: name, Template: TerraformName, Parameters: parameters}).GetTemplater()
+	if err != nil {
+		return err
+	}
+	return tpl.Render()
+}
+
 type terraformScaffoldPackage struct {
 	Name            string            `json:"name"`
 	Private         bool              `json:"private"`
@@ -308,6 +330,214 @@ func TestTerraformScaffoldKeepsExistingFiles(t *testing.T) {
 				t.Errorf("src/vorpal.ts was not written: %v", err)
 			}
 		})
+	}
+}
+
+func TestTerraformScaffoldRefreshesPackageMetadataWithoutTouchingBunLock(t *testing.T) {
+	t.Chdir(t.TempDir())
+	packageJSON := `{
+  "name": "terraform-entra",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"build": "tsc", "start": "bun run src/main.ts"},
+  "dependencies": {"@altf4llc/vorpal-sdk": "0.4.1", "custom": "1.0.0"},
+  "devDependencies": {"@types/bun": "1.3.13", "typescript": "6.0.3"}
+}
+`
+	bunLock := "copied from terraform-github\n"
+	for name, contents := range map[string]string{"package.json": packageJSON, "bun.lock": bunLock} {
+		if err := os.WriteFile(name, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	parameters := map[string]interface{}{
+		"scaffold": map[string]interface{}{"refreshPackageMetadata": true},
+	}
+	terraformScaffoldRenderWithParameters(t, "terraform-entra", parameters)
+	firstPackage, err := os.ReadFile("package.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkg struct {
+		Name            string            `json:"name"`
+		Scripts         map[string]string `json:"scripts"`
+		Dependencies    map[string]string `json:"dependencies"`
+		DevDependencies map[string]string `json:"devDependencies"`
+	}
+	if err := json.Unmarshal(firstPackage, &pkg); err != nil {
+		t.Fatalf("package.json is not JSON: %v\n%s", err, firstPackage)
+	}
+	if pkg.Name != "terraform-entra" || pkg.Scripts["start"] != "bun run src/main.ts" || pkg.Dependencies["custom"] != "1.0.0" {
+		t.Errorf("refresh changed user-owned package metadata: %+v", pkg)
+	}
+	if got := pkg.Dependencies["@altf4llc/vorpal-sdk"]; got != "0.6.0" {
+		t.Errorf("Vorpal SDK = %q, want 0.6.0", got)
+	}
+	if got := pkg.DevDependencies["@types/bun"]; got != "1.4.4" {
+		t.Errorf("@types/bun = %q, want 1.4.4", got)
+	}
+	if got := pkg.DevDependencies["typescript"]; got != "7.0.2" {
+		t.Errorf("TypeScript = %q, want 7.0.2", got)
+	}
+	gotLock, err := os.ReadFile("bun.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotLock) != bunLock {
+		t.Errorf("refresh changed the copied bun.lock: %q", gotLock)
+	}
+
+	terraformScaffoldRenderWithParameters(t, "terraform-entra", parameters)
+	secondPackage, err := os.ReadFile("package.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(secondPackage) != string(firstPackage) {
+		t.Errorf("second refresh changed package.json\nfirst:\n%s\nsecond:\n%s", firstPackage, secondPackage)
+	}
+	gotLock, err = os.ReadFile("bun.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotLock) != bunLock {
+		t.Errorf("second refresh changed the copied bun.lock: %q", gotLock)
+	}
+}
+
+func TestTerraformScaffoldRefreshHonorsIgnoredPackageManifest(t *testing.T) {
+	t.Chdir(t.TempDir())
+	packageJSON := "{\"name\":\"mine\",\"dependencies\":{\"@altf4llc/vorpal-sdk\":\"0.4.1\"}}\n"
+	bunLock := "copied reference lock\n"
+	for name, contents := range map[string]string{
+		".bcignore":    "package.json\n",
+		"package.json": packageJSON,
+		"bun.lock":     bunLock,
+	} {
+		if err := os.WriteFile(name, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := terraformScaffoldRenderResult(t, "terraform-entra", map[string]interface{}{
+		"scaffold": map[string]interface{}{"refreshPackageMetadata": true},
+	}); err != nil {
+		t.Fatalf("Render with ignored package manifest: %v", err)
+	}
+	for name, want := range map[string]string{"package.json": packageJSON, "bun.lock": bunLock} {
+		got, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %q, want unchanged %q", name, got, want)
+		}
+	}
+}
+
+func TestTerraformScaffoldRefreshRejectsMalformedManifestWithoutWrites(t *testing.T) {
+	t.Chdir(t.TempDir())
+	packageJSON := "{not valid JSON\n"
+	bunLock := "copied reference lock\n"
+	if err := os.WriteFile("package.json", []byte(packageJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("bun.lock", []byte(bunLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := terraformScaffoldRenderResult(t, "terraform-entra", map[string]interface{}{
+		"scaffold": map[string]interface{}{"refreshPackageMetadata": true},
+	})
+	if err == nil || !strings.Contains(err.Error(), "parse existing package.json") {
+		t.Fatalf("Render error = %v, want malformed manifest error", err)
+	}
+	for name, want := range map[string]string{"package.json": packageJSON, "bun.lock": bunLock} {
+		got, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s changed after refresh failed: got %q, want %q", name, got, want)
+		}
+	}
+	if _, err := os.Stat("justfile"); !os.IsNotExist(err) {
+		t.Errorf("Render wrote justfile before failing (stat error: %v)", err)
+	}
+}
+
+func TestTerraformScaffoldRefreshRequiresCompletePackageLockPair(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		packageJSON string
+		bunLock     string
+	}{
+		{name: "missing bun lock", packageJSON: "{\"name\":\"mine\"}\n"},
+		{name: "missing package manifest", bunLock: "copied reference lock\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if tc.packageJSON != "" {
+				if err := os.WriteFile("package.json", []byte(tc.packageJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.bunLock != "" {
+				if err := os.WriteFile("bun.lock", []byte(tc.bunLock), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := terraformScaffoldRenderResult(t, "terraform-entra", map[string]interface{}{
+				"scaffold": map[string]interface{}{"refreshPackageMetadata": true},
+			})
+			if err == nil || !strings.Contains(err.Error(), "requires both package.json and bun.lock") {
+				t.Fatalf("Render error = %v, want incomplete pair error", err)
+			}
+			for name, want := range map[string]string{"package.json": tc.packageJSON, "bun.lock": tc.bunLock} {
+				if want == "" {
+					if _, err := os.Stat(name); !os.IsNotExist(err) {
+						t.Errorf("Render created missing %s (stat error: %v)", name, err)
+					}
+					continue
+				}
+				got, err := os.ReadFile(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != want {
+					t.Errorf("%s changed after refresh failed: got %q, want %q", name, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestTerraformScaffoldRefreshRejectsPackageSymlink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	packageJSON := "{\"name\":\"mine\"}\n"
+	if err := os.WriteFile("package-target.json", []byte(packageJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("package-target.json", "package.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("bun.lock", []byte("copied reference lock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := terraformScaffoldRenderResult(t, "terraform-entra", map[string]interface{}{
+		"scaffold": map[string]interface{}{"refreshPackageMetadata": true},
+	})
+	if err == nil || !strings.Contains(err.Error(), "cannot refresh package.json through a symlink") {
+		t.Fatalf("Render error = %v, want symlink error", err)
+	}
+	got, err := os.ReadFile("package-target.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != packageJSON {
+		t.Errorf("symlink target changed after refresh failed: %q", got)
+	}
+	if target, err := os.Readlink("package.json"); err != nil || target != "package-target.json" {
+		t.Errorf("package.json symlink = %q, %v; want package-target.json", target, err)
 	}
 }
 
