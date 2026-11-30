@@ -10,6 +10,9 @@ parameters:
   github:
     runsOn: altf4llc
     serializePlans: true
+    planArtifact:
+      if: "github.ref == 'refs/heads/main'"
+      retentionDays: 1
     env:
       ARM_TENANT_ID: ${{ vars.ENTRA_TENANT_ID }}
       ARM_USE_OIDC: "true"

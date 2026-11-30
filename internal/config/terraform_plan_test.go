@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -335,6 +336,12 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	if uploadIndex < 0 {
 		t.Fatal("plan job has no tf-plan artifact upload")
 	}
+	if upload.If != "" {
+		t.Errorf("default plan artifact if = %q, want no condition", upload.If)
+	}
+	if _, ok := upload.With["retention-days"]; ok {
+		t.Errorf("default plan artifact has retention-days %q, want repository default", upload.With["retention-days"])
+	}
 	for _, file := range []string{"terraform.tfplan", ".terraform.lock.hcl"} {
 		if !strings.Contains(upload.With["path"], file) {
 			t.Errorf("tf-plan artifact path %q does not include %q", upload.With["path"], file)
@@ -378,6 +385,51 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	justfile := terraformVorpalReadFile(t, "justfile")
 	if !strings.Contains(justfile, "init:\n    terraform init\n") || strings.Contains(justfile, "init-readonly:") {
 		t.Errorf("justfile must retain the existing init recipe without adding init-readonly:\n%s", justfile)
+	}
+}
+
+func TestTerraformPlanArtifactConditionAndRetention(t *testing.T) {
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"planArtifact": map[string]any{
+				"if":            "github.ref == 'refs/heads/main'",
+				"retentionDays": 1,
+			},
+		},
+	})
+
+	_, upload := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == "tf-plan"
+	})
+	if upload.Uses == "" {
+		t.Fatal("plan job has no tf-plan artifact upload")
+	}
+	if upload.If != "github.ref == 'refs/heads/main'" {
+		t.Errorf("plan artifact if = %q, want main-only expression", upload.If)
+	}
+	if upload.With["retention-days"] != "1" {
+		t.Errorf("plan artifact retention-days = %q, want 1", upload.With["retention-days"])
+	}
+}
+
+func TestTerraformPlanArtifactRejectsInvalidRetentionDays(t *testing.T) {
+	for _, days := range []int{-1, 0, 91} {
+		t.Run(strconv.Itoa(days), func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			cfg := NewTerraformConfig(Config{Name: "demo", Template: TerraformName})
+			cfg.GitHub.PlanArtifact.RetentionDays = &days
+			err := cfg.Render()
+			if err == nil || !strings.Contains(err.Error(), "retentionDays must be between 1 and 90") {
+				t.Fatalf("Render error = %v, want invalid retention error", err)
+			}
+			entries, err := os.ReadDir(".")
+			if err != nil {
+				t.Fatalf("read render directory: %v", err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("invalid config wrote files: %v", entries)
+			}
+		})
 	}
 }
 
