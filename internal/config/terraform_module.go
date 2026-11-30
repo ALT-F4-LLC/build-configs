@@ -78,7 +78,7 @@ func (c TerraformModuleConfig) Render() error {
 	}
 	files["./"+terraformVorpalProgram] = program
 
-	if err := addTerraformScaffold(files, c); err != nil {
+	if err := addTerraformScaffold(files, c, false); err != nil {
 		return err
 	}
 

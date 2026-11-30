@@ -144,7 +144,16 @@ Every Go template's `justfile` carries the recipes this repository's own
   `tsconfig.json` and `src/vorpal.ts`, so the repository needs no Go and no
   `go.mod`. `build-configs generate` also creates `tsconfig.json`, and
   `package.json` with `bun.lock`, when they are missing, and never replaces
-  one that exists, so Renovate, bun and you own them afterward. `package.json`
+  one that exists by default, so Renovate, bun and you own them afterward. The
+  `terraform` template can opt in to refreshing only the scaffold-managed
+  dependency versions in an existing `package.json` with
+  `parameters.scaffold.refreshPackageMetadata: true`; when refreshing an
+  existing `package.json`/`bun.lock` pair, the Bun root workspace must have
+  matching scaffold-managed dependency specs. If both files are absent, the
+  regular scaffold is added; if only one exists, refresh fails. Generation
+  validates the lock before writing and stops if its JSONC or root metadata is
+  invalid, missing or mismatched. It never rewrites `bun.lock` or `Vorpal.lock`.
+  `package.json`
   and `bun.lock` are written as a pair: with either one present or listed in
   `.bcignore`, or with a `bun.lockb`, `package-lock.json`, `yarn.lock` or
   `pnpm-lock.yaml` present, neither is written, and you add
@@ -276,6 +285,10 @@ visibility: public
 
 ### `terraform`
 
+[`examples/terraform-entra/build-configs.yaml`](examples/terraform-entra/build-configs.yaml)
+shows the job-specific identity, Doppler login, owners guard, test/check, and
+package-metadata refresh options together.
+
 `terraform` also reads these options, under `parameters.github`:
 
 - `runsOn` overrides the runner that `visibility` picks, for every job. A
@@ -290,6 +303,33 @@ visibility: public
   go-lambda and go-service workflows read the same variable and secret.
 - `env` sets environment variables on the plan and apply jobs. Values may be
   GitHub expressions such as `${{ secrets.TF_VAR_PROVIDER_TOKEN }}`.
+- `plan.env` and `apply.env` overlay `env` for their respective jobs; an overlay
+  replaces the shared value for the same key, so each job emits each key once.
+- `plan.steps` and `apply.steps` add named `run` steps after checkout and the
+  AWS identity check, before Terraform initialization. Each step uses the
+  Vorpal shell and may set its own `env`.
+- `serializePlans: true` puts every plan in `tf-lock` and keeps Terraform's
+  state lock enabled. The default remains one lock-free plan per pull request.
+
+`parameters.justfile` can add template-independent recipe wiring:
+
+- `checkRecipes` makes the generated `check` recipe depend on the listed
+  recipes. With no list, it still runs `terraform fmt -check`.
+- `planPrerequisites` and `applyPrerequisites` add Just prerequisites to the
+  corresponding generated recipes.
+- `extraRecipes` appends Just recipes, for example offline validation, mocked
+  tests, an owners guard, or a Doppler OIDC helper.
+
+`parameters.scaffold.refreshPackageMetadata: true` updates only the
+scaffold-managed dependency versions in an existing `package.json`, preserving
+other fields and dependency entries. Copy a compatible `bun.lock` first (for
+the current Terraform scaffold pins, use `terraform-github` as the reference).
+For an existing pair, generation parses Bun's JSONC lock and checks the root
+workspace's scaffold-managed direct dependency specs before writing. Missing
+or malformed root metadata, a missing managed entry, or a version mismatch
+produces an actionable error before any generated files are written; copy a
+compatible lock or update the scaffold pins. Successful generation leaves
+every lock byte unchanged, including transitive entries.
 
 `parameters.role.planArn` and `parameters.role.applyArn` override the OIDC
 roles; otherwise they default to `altf4llc-gha-<name>-plan` and
