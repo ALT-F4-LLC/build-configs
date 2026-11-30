@@ -110,6 +110,11 @@ func (c GitHubConfig) ApplyJobEnv() map[string]string {
 	return mergeTerraformEnv(c.Env, c.Apply.Env)
 }
 
+func (c GitHubJobConfig) HasEnvOverride(key string) bool {
+	_, ok := c.Env[key]
+	return ok
+}
+
 func mergeTerraformEnv(shared, overlay map[string]string) map[string]string {
 	if len(shared) == 0 && len(overlay) == 0 {
 		return nil

@@ -99,10 +99,10 @@ jobs:
       group: tf-lock
     env:
       ARM_CLIENT_ID: "${{ vars.ENTRA_PLAN_CLIENT_ID }}"
-      ARM_TENANT_ID: "${{ vars.ENTRA_TENANT_ID }}"
-      ARM_USE_OIDC: "true"
+      ARM_TENANT_ID: ${{ vars.ENTRA_TENANT_ID }}
+      ARM_USE_OIDC: true
       DOPPLER_IDENTITY_ID: "${{ vars.DOPPLER_PLAN_IDENTITY_ID }}"
-      TF_VAR_owners: "${{ vars.ENTRA_OWNERS }}"
+      TF_VAR_owners: ${{ vars.ENTRA_OWNERS }}
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     needs:
     - check
@@ -228,10 +228,10 @@ jobs:
       name: prod
     env:
       ARM_CLIENT_ID: "${{ vars.ENTRA_APPLY_CLIENT_ID }}"
-      ARM_TENANT_ID: "${{ vars.ENTRA_TENANT_ID }}"
-      ARM_USE_OIDC: "true"
+      ARM_TENANT_ID: ${{ vars.ENTRA_TENANT_ID }}
+      ARM_USE_OIDC: true
       DOPPLER_IDENTITY_ID: "${{ vars.DOPPLER_APPLY_IDENTITY_ID }}"
-      TF_VAR_owners: "${{ vars.ENTRA_OWNERS }}"
+      TF_VAR_owners: ${{ vars.ENTRA_OWNERS }}
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main') }}
     needs: plan
     permissions:

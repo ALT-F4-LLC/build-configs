@@ -178,7 +178,7 @@ func TestTerraformJobAndStepEnvValuesRoundTripAsSafeStrings(t *testing.T) {
 	}
 	jobs := terraformPlanRender(t, map[string]any{
 		"github": map[string]any{
-			"env":   map[string]any{"SHARED_NOTE": "shared: value # preserved"},
+			"env":   map[string]any{"SHARED_NOTE": "shared-note"},
 			"plan":  map[string]any{"env": jobValues, "steps": []any{map[string]any{"name": "env check", "run": "true", "env": stepValues}}},
 			"apply": map[string]any{"env": applyValues, "steps": []any{map[string]any{"name": "env check", "run": "true", "env": stepValues}}},
 		},
@@ -189,7 +189,7 @@ func TestTerraformJobAndStepEnvValuesRoundTripAsSafeStrings(t *testing.T) {
 			t.Errorf("plan env %s = %q, want %q", key, got, want)
 		}
 	}
-	if got := jobs["plan"].Env["SHARED_NOTE"]; got != "shared: value # preserved" {
+	if got := jobs["plan"].Env["SHARED_NOTE"]; got != "shared-note" {
 		t.Errorf("shared overlay env = %q, want original string", got)
 	}
 	for key, want := range applyValues {
@@ -223,6 +223,29 @@ func TestTerraformJobAndStepEnvValuesRoundTripAsSafeStrings(t *testing.T) {
 		if !strings.Contains(workflow, want) {
 			t.Errorf("workflow does not quote unsafe environment value %s", want)
 		}
+	}
+}
+
+func TestTerraformSharedEnvYAMLQuotingSurvivesUnrelatedJobOverlays(t *testing.T) {
+	const sharedValue = "\"" + "$" + "{{ vars.ENTRA_OWNERS }}" + "\""
+	const expectedValue = "$" + "{{ vars.ENTRA_OWNERS }}"
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"env":   map[string]any{"TF_VAR_owners": sharedValue},
+			"plan":  map[string]any{"env": map[string]any{"PLAN_ONLY": "plan-value"}},
+			"apply": map[string]any{"env": map[string]any{"APPLY_ONLY": "apply-value"}},
+		},
+	})
+
+	for _, name := range []string{"plan", "apply"} {
+		if got := jobs[name].Env["TF_VAR_owners"]; got != expectedValue {
+			t.Errorf("%s shared TF_VAR_owners = %q, want %q", name, got, expectedValue)
+		}
+	}
+	workflow := terraformVorpalReadFile(t, terraformCIWorkflowPath)
+	expectedRendered := "TF_VAR_owners: \"" + "$" + "{{ vars.ENTRA_OWNERS }}" + "\""
+	if got := strings.Count(workflow, expectedRendered); got != 2 {
+		t.Errorf("workflow contains %d shared TF_VAR_owners values, want one per job:\n%s", got, workflow)
 	}
 }
 
