@@ -147,8 +147,12 @@ Every Go template's `justfile` carries the recipes this repository's own
   one that exists by default, so Renovate, bun and you own them afterward. The
   `terraform` template can opt in to refreshing only the scaffold-managed
   dependency versions in an existing `package.json` with
-  `parameters.scaffold.refreshPackageMetadata: true`; this requires an existing
-  `package.json`/`bun.lock` pair and never rewrites `bun.lock` or `Vorpal.lock`.
+  `parameters.scaffold.refreshPackageMetadata: true`; when refreshing an
+  existing `package.json`/`bun.lock` pair, the Bun root workspace must have
+  matching scaffold-managed dependency specs. If both files are absent, the
+  regular scaffold is added; if only one exists, refresh fails. Generation
+  validates the lock before writing and stops if its JSONC or root metadata is
+  invalid, missing or mismatched. It never rewrites `bun.lock` or `Vorpal.lock`.
   `package.json`
   and `bun.lock` are written as a pair: with either one present or listed in
   `.bcignore`, or with a `bun.lockb`, `package-lock.json`, `yarn.lock` or
@@ -318,8 +322,14 @@ package-metadata refresh options together.
 
 `parameters.scaffold.refreshPackageMetadata: true` updates only the
 scaffold-managed dependency versions in an existing `package.json`, preserving
-other fields and dependency entries. Copy the compatible `bun.lock` first;
-subsequent generation leaves that file byte-identical.
+other fields and dependency entries. Copy a compatible `bun.lock` first (for
+the current Terraform scaffold pins, use `terraform-github` as the reference).
+For an existing pair, generation parses Bun's JSONC lock and checks the root
+workspace's scaffold-managed direct dependency specs before writing. Missing
+or malformed root metadata, a missing managed entry, or a version mismatch
+produces an actionable error before any generated files are written; copy a
+compatible lock or update the scaffold pins. Successful generation leaves
+every lock byte unchanged, including transitive entries.
 
 `parameters.role.planArn` and `parameters.role.applyArn` override the OIDC
 roles; otherwise they default to `altf4llc-gha-<name>-plan` and

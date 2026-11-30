@@ -6,6 +6,7 @@ require (
 	github.com/ALT-F4-LLC/vorpal/sdk/go v0.0.0-20261115062959-5088ef6c6cee
 	github.com/BurntSushi/toml v1.6.0
 	github.com/spf13/cobra v1.10.2
+	github.com/tidwall/jsonc v0.3.4
 	gopkg.in/yaml.v3 v3.0.1
 )
 

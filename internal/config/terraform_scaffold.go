@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
+	"github.com/tidwall/jsonc"
 )
 
 // terraformBunProjectFiles are written together or not at all: bun install
@@ -29,9 +30,10 @@ const terraformTSConfig = "tsconfig.json"
 // addTerraformScaffold adds the Bun project files the Vorpal config program
 // builds from to files. Existing scaffold files are kept by default; an
 // explicit metadata refresh only updates managed package.json versions and
-// leaves lockfiles untouched. package.json and bun.lock are added only when
-// neither exists, neither is in .bcignore and no other package manager's
-// lockfile exists.
+// leaves lockfiles untouched. Before refreshing, managed versions must match
+// the Bun lock's root workspace metadata. package.json and bun.lock are added
+// only when neither exists, neither is in .bcignore and no other package
+// manager's lockfile exists.
 func addTerraformScaffold(files map[string]string, data any, refreshPackageMetadata bool) error {
 	ignored, err := templates.GetIgnoredFiles(".")
 	if err != nil {
@@ -77,6 +79,13 @@ func addTerraformScaffold(files map[string]string, data any, refreshPackageMetad
 			refreshedPackage, changed, err := refreshTerraformPackageMetadata(existingPackage, []byte(scaffoldPackage))
 			if err != nil {
 				return fmt.Errorf("refreshing %s: %w", terraformBunProjectFiles[0], err)
+			}
+			bunLock, err := os.ReadFile(terraformBunProjectFiles[1])
+			if err != nil {
+				return fmt.Errorf("reading %s for package metadata refresh: %w", terraformBunProjectFiles[1], err)
+			}
+			if err := validateTerraformBunLockMetadata(bunLock, []byte(scaffoldPackage), refreshedPackage); err != nil {
+				return fmt.Errorf("validating %s before package metadata refresh: %w", terraformBunProjectFiles[1], err)
 			}
 			if changed {
 				files["./"+terraformBunProjectFiles[0]] = string(refreshedPackage)
@@ -173,6 +182,70 @@ func refreshTerraformPackageMetadata(existing, scaffold []byte) ([]byte, bool, e
 		return nil, false, fmt.Errorf("marshal package.json: %w", err)
 	}
 	return append(updatedPackage, '\n'), true, nil
+}
+
+type terraformPackageDependencies struct {
+	Dependencies    map[string]string `json:"dependencies"`
+	DevDependencies map[string]string `json:"devDependencies"`
+}
+
+type terraformBunLockWorkspace struct {
+	Dependencies    map[string]string `json:"dependencies"`
+	DevDependencies map[string]string `json:"devDependencies"`
+}
+
+type terraformBunLockMetadata struct {
+	Workspaces map[string]terraformBunLockWorkspace `json:"workspaces"`
+}
+
+func validateTerraformBunLockMetadata(bunLock, scaffoldPackage, refreshedPackage []byte) error {
+	var managed terraformPackageDependencies
+	if err := json.Unmarshal(scaffoldPackage, &managed); err != nil {
+		return fmt.Errorf("parse scaffold package dependency metadata: %w", err)
+	}
+	var refreshed terraformPackageDependencies
+	if err := json.Unmarshal(refreshedPackage, &refreshed); err != nil {
+		return fmt.Errorf("parse refreshed package dependency metadata: %w", err)
+	}
+
+	var lock terraformBunLockMetadata
+	if err := json.Unmarshal(jsonc.ToJSON(bunLock), &lock); err != nil {
+		return fmt.Errorf("parse bun.lock JSONC: %w; copy a valid compatible bun.lock before refreshing package.json", err)
+	}
+	root, ok := lock.Workspaces[""]
+	if !ok {
+		return errors.New("bun.lock is missing root workspace metadata; copy a compatible bun.lock before refreshing package.json")
+	}
+
+	for _, group := range []struct {
+		name      string
+		managed   map[string]string
+		refreshed map[string]string
+		locked    map[string]string
+	}{
+		{name: "dependencies", managed: managed.Dependencies, refreshed: refreshed.Dependencies, locked: root.Dependencies},
+		{name: "devDependencies", managed: managed.DevDependencies, refreshed: refreshed.DevDependencies, locked: root.DevDependencies},
+	} {
+		names := make([]string, 0, len(group.managed))
+		for name := range group.managed {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			expected, ok := group.refreshed[name]
+			if !ok {
+				return fmt.Errorf("refreshed package.json is missing scaffold-managed %s entry %q", group.name, name)
+			}
+			actual, ok := group.locked[name]
+			if !ok {
+				return fmt.Errorf("bun.lock root workspace is missing scaffold-managed %s entry %q; copy a compatible bun.lock before refreshing package.json", group.name, name)
+			}
+			if actual != expected {
+				return fmt.Errorf("bun.lock root workspace %s entry %q is %q, but refreshed package.json will pin %q; copy a compatible bun.lock or update the scaffold before refreshing", group.name, name, actual, expected)
+			}
+		}
+	}
+	return nil
 }
 
 // terraformScaffoldExists reports whether name exists in the working

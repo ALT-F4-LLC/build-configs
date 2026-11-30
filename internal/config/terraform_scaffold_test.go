@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/tidwall/jsonc"
 )
 
 // terraformScaffoldRender renders template (terraform or terraform-module)
@@ -54,10 +56,6 @@ type terraformScaffoldPackage struct {
 	DevDependencies map[string]string `json:"devDependencies"`
 }
 
-// bunLockTrailingComma matches the trailing commas bun.lock allows and JSON
-// does not.
-var bunLockTrailingComma = regexp.MustCompile(`,(\s*[}\]])`)
-
 type terraformScaffoldLock struct {
 	LockfileVersion int `json:"lockfileVersion"`
 	Workspaces      map[string]struct {
@@ -76,7 +74,7 @@ func terraformScaffoldReadLock(t *testing.T) terraformScaffoldLock {
 		t.Fatalf("bun.lock was not written: %v", err)
 	}
 	var lock terraformScaffoldLock
-	if err := json.Unmarshal(bunLockTrailingComma.ReplaceAll(raw, []byte("$1")), &lock); err != nil {
+	if err := json.Unmarshal(jsonc.ToJSON(raw), &lock); err != nil {
 		t.Fatalf("bun.lock is not JSON with trailing commas: %v", err)
 	}
 	return lock
@@ -333,9 +331,7 @@ func TestTerraformScaffoldKeepsExistingFiles(t *testing.T) {
 	}
 }
 
-func TestTerraformScaffoldRefreshesPackageMetadataWithoutTouchingBunLock(t *testing.T) {
-	t.Chdir(t.TempDir())
-	packageJSON := `{
+const terraformScaffoldRefreshPackageJSON = `{
   "name": "terraform-entra",
   "version": "0.1.0",
   "private": true,
@@ -345,7 +341,32 @@ func TestTerraformScaffoldRefreshesPackageMetadataWithoutTouchingBunLock(t *test
   "devDependencies": {"@types/bun": "1.3.13", "typescript": "6.0.3"}
 }
 `
-	bunLock := "copied from terraform-github\n"
+
+const terraformScaffoldCopiedTerraformGitHubBunLock = `{
+  // Root metadata from terraform-github, plus the user's extra dependency.
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "terraform-github",
+      "dependencies": {
+        "@altf4llc/vorpal-sdk": "0.6.0",
+        "custom": "1.0.0",
+      },
+      "devDependencies": {
+        "@types/bun": "1.4.4",
+        "typescript": "7.0.2",
+      },
+    },
+  },
+  "packages": {},
+}
+`
+
+func TestTerraformScaffoldRefreshesPackageMetadataWithoutTouchingBunLock(t *testing.T) {
+	t.Chdir(t.TempDir())
+	packageJSON := terraformScaffoldRefreshPackageJSON
+	bunLock := terraformScaffoldCopiedTerraformGitHubBunLock
 	for name, contents := range map[string]string{"package.json": packageJSON, "bun.lock": bunLock} {
 		if err := os.WriteFile(name, []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
@@ -403,6 +424,128 @@ func TestTerraformScaffoldRefreshesPackageMetadataWithoutTouchingBunLock(t *test
 	}
 	if string(gotLock) != bunLock {
 		t.Errorf("second refresh changed the copied bun.lock: %q", gotLock)
+	}
+}
+
+func TestTerraformScaffoldRefreshRejectsIncompatibleBunLockWithoutWrites(t *testing.T) {
+	packageJSON := strings.NewReplacer(
+		"\"@altf4llc/vorpal-sdk\": \"0.4.1\"", "\"@altf4llc/vorpal-sdk\": \"0.6.0\"",
+		"\"@types/bun\": \"1.3.13\"", "\"@types/bun\": \"1.4.4\"",
+		"\"typescript\": \"6.0.3\"", "\"typescript\": \"7.0.3\"",
+	).Replace(terraformScaffoldRefreshPackageJSON)
+	bunLock := strings.Replace(terraformScaffoldCopiedTerraformGitHubBunLock, "\"typescript\": \"7.0.2\"", "\"typescript\": \"7.0.3\"", 1)
+	if !strings.Contains(packageJSON, "\"typescript\": \"7.0.3\"") || !strings.Contains(bunLock, "\"typescript\": \"7.0.3\"") {
+		t.Fatal("test setup must put TypeScript 7.0.3 in both package.json and bun.lock")
+	}
+
+	assertTerraformScaffoldRefreshRejectedWithoutWrites(t, packageJSON, bunLock,
+		`devDependencies`,
+		"\"typescript\"",
+		`7.0.3`,
+		`7.0.2`,
+		`copy a compatible bun.lock`,
+	)
+}
+
+func TestTerraformScaffoldRefreshRejectsInvalidOrMissingBunLockMetadataWithoutWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		bunLock      string
+		wantMessages []string
+	}{
+		{
+			name:    `malformed JSONC`,
+			bunLock: `{"workspaces": {"": { /* unfinished comment`,
+			wantMessages: []string{
+				`parse bun.lock JSONC`,
+				`copy a valid compatible bun.lock`,
+			},
+		},
+		{
+			name:    `missing root workspace`,
+			bunLock: `{"lockfileVersion": 1, "workspaces": {},}`,
+			wantMessages: []string{
+				`missing root workspace metadata`,
+				`copy a compatible bun.lock`,
+			},
+		},
+		{
+			name:    `missing managed dependency`,
+			bunLock: `{"workspaces": {"": {"dependencies": {"@altf4llc/vorpal-sdk": "0.6.0",}, "devDependencies": {"@types/bun": "1.4.4",},},},}`,
+			wantMessages: []string{
+				`missing scaffold-managed devDependencies entry "typescript"`,
+				`copy a compatible bun.lock`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertTerraformScaffoldRefreshRejectedWithoutWrites(t, terraformScaffoldRefreshPackageJSON, tc.bunLock, tc.wantMessages...)
+		})
+	}
+}
+
+func TestTerraformScaffoldRefreshLockValidationIsOptIn(t *testing.T) {
+	t.Chdir(t.TempDir())
+	packageJSON := terraformScaffoldRefreshPackageJSON
+	bunLock := `not a Bun lock`
+	if err := os.WriteFile(`package.json`, []byte(packageJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(`bun.lock`, []byte(bunLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := terraformScaffoldRenderResult(t, `terraform-entra`, nil); err != nil {
+		t.Fatalf(`Render without metadata refresh: %v`, err)
+	}
+	for name, want := range map[string]string{`package.json`: packageJSON, `bun.lock`: bunLock} {
+		got, err := os.ReadFile(name) //nolint:gosec // name is a fixed package.json or bun.lock fixture in t.TempDir
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf(`%s = %q, want unchanged %q`, name, got, want)
+		}
+	}
+}
+
+func assertTerraformScaffoldRefreshRejectedWithoutWrites(t *testing.T, packageJSON, bunLock string, wantMessages ...string) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(`package.json`, []byte(packageJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(`bun.lock`, []byte(bunLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := terraformScaffoldRenderResult(t, `terraform-entra`, map[string]interface{}{
+		`scaffold`: map[string]interface{}{`refreshPackageMetadata`: true},
+	})
+	if err == nil {
+		t.Fatal(`Render succeeded, want a Bun lock metadata error`)
+	}
+	for _, want := range wantMessages {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf(`Render error = %q, want it to contain %q`, err, want)
+		}
+	}
+
+	for name, want := range map[string]string{`package.json`: packageJSON, `bun.lock`: bunLock} {
+		got, err := os.ReadFile(name) //nolint:gosec // name is a fixed package.json or bun.lock fixture in t.TempDir
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf(`%s changed after refresh failed: got %q, want %q`, name, got, want)
+		}
+	}
+	entries, err := os.ReadDir(`.`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Name() != `bun.lock` || entries[1].Name() != `package.json` {
+		t.Errorf(`directory contents after failed refresh = %v, want only bun.lock and package.json`, entries)
 	}
 }
 
