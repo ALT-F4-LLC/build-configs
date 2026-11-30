@@ -4,10 +4,10 @@ template: typescript-frontend
 visibility: private
 parameters:
   commands:
-    build: bun --bun ./node_modules/astro/astro.js check && bun --bun ./node_modules/astro/astro.js build
-    check: bun --bun ./node_modules/astro/astro.js check
-    serve: bun --bun ./node_modules/astro/astro.js dev
-    preview: bun --bun ./node_modules/astro/astro.js preview
+    build: "if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build"
+    check: node ./node_modules/.bin/astro check
+    serve: node ./node_modules/.bin/astro dev
+    preview: node ./node_modules/.bin/astro preview
     youtube: bun --bun scripts/youtube.cjs
     goCli: go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion
   workflow:
@@ -42,11 +42,15 @@ parameters:
   vorpal:
     tools:
       - go:1.27.4
+      - nodejs:26.13.1
+    packageTools:
+      - nodejs:26.13.1
     includes:
       - astro.config.mjs
       - bun.lock
       - package-lock.json
       - package.json
+      - postcss.config.cjs
       - public
       - src
       - tailwind.config.cjs

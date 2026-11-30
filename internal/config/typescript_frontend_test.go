@@ -172,13 +172,23 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 	if frontend.Visibility != VisibilityPrivate || frontend.Runner() != "altf4llc" || frontend.NeedsWorkflowVorpalSetup() {
 		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / altf4llc / false", frontend.Visibility, frontend.Runner(), frontend.NeedsWorkflowVorpalSetup())
 	}
-	if frontend.Commands.Build == "" || frontend.Commands.Serve == "" || frontend.Commands.Preview == "" || frontend.Commands.YouTube == "" || frontend.Commands.GoCLI == "" {
+	if frontend.Commands.Build != "if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build" ||
+		frontend.Commands.Check != "node ./node_modules/.bin/astro check" ||
+		frontend.Commands.Serve != "node ./node_modules/.bin/astro dev" ||
+		frontend.Commands.Preview != "node ./node_modules/.bin/astro preview" ||
+		frontend.Commands.YouTube != "bun --bun scripts/youtube.cjs" || frontend.Commands.GoCLI == "" {
 		t.Errorf("blog local commands are incomplete: %+v", frontend.Commands)
 	}
 	if frontend.Commands.GoCLI != "go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion" {
 		t.Errorf("blog Go CLI command = %q", frontend.Commands.GoCLI)
 	}
-	for _, include := range []string{"src", "bun.lock", "package-lock.json", "astro.config.mjs"} {
+	if !slices.Equal(frontend.PackageTools(), []string{"nodejs:26.13.1"}) {
+		t.Errorf("blog package tools = %q, want nodejs:26.13.1", frontend.PackageTools())
+	}
+	if !slices.Contains(frontend.DevTools(), "nodejs:26.13.1") {
+		t.Errorf("blog development tools omit nodejs:26.13.1: %q", frontend.DevTools())
+	}
+	for _, include := range []string{"src", "bun.lock", "package-lock.json", "astro.config.mjs", "postcss.config.cjs"} {
 		if !slices.Contains(frontend.SourceIncludes(), include) {
 			t.Errorf("source includes omit %q", include)
 		}
@@ -210,6 +220,23 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 		t.Fatal("rendering the blog example twice changed generated output")
 	}
 	terraformModuleCompareGolden(t, golden, first)
+	renovate, err := os.ReadFile(".github/renovate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var renovateConfig struct {
+		LockFileMaintenance struct {
+			Enabled bool     `yaml:"enabled"`
+			Extends []string `yaml:"extends"`
+		} `yaml:"lockFileMaintenance"`
+	}
+	if err := json.Unmarshal(renovate, &renovateConfig); err != nil {
+		t.Fatalf("generated Renovate config is invalid JSON: %v", err)
+	}
+	if !renovateConfig.LockFileMaintenance.Enabled ||
+		!slices.Contains(renovateConfig.LockFileMaintenance.Extends, "schedule:weekly") {
+		t.Errorf("generated Renovate config omits weekly lock maintenance: %+v", renovateConfig)
+	}
 	workflow, err := os.ReadFile(".github/workflows/ci.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -225,14 +252,15 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 	cfg.Scripts.Build = ""
 	cfg.Scripts.Lint = ""
 	cfg.Scripts.Typecheck = ""
-	cfg.Commands.Build = "bun --bun ./node_modules/astro/astro.js check && bun --bun ./node_modules/astro/astro.js build"
-	cfg.Commands.Check = "bun --bun ./node_modules/astro/astro.js check"
-	cfg.Commands.Serve = "bun --bun ./node_modules/astro/astro.js dev"
-	cfg.Commands.Preview = "bun --bun ./node_modules/astro/astro.js preview"
+	cfg.Commands.Build = "if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build"
+	cfg.Commands.Check = "node ./node_modules/.bin/astro check"
+	cfg.Commands.Serve = "node ./node_modules/.bin/astro dev"
+	cfg.Commands.Preview = "node ./node_modules/.bin/astro preview"
 	cfg.Commands.YouTube = "bun --bun scripts/youtube.cjs"
 	cfg.Commands.GoCLI = "go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion"
-	cfg.Vorpal.Tools = []string{"go:1.27.4"}
-	cfg.Vorpal.Includes = []string{"package-lock.json", "bun.lock", "package.json", "astro.config.mjs", "public", "src", "tailwind.config.cjs", "tsconfig.json"}
+	cfg.Vorpal.Tools = []string{"go:1.27.4", "nodejs:26.13.1"}
+	cfg.Vorpal.PackageTools = []string{"nodejs:26.13.1"}
+	cfg.Vorpal.Includes = []string{"package-lock.json", "bun.lock", "package.json", "astro.config.mjs", "postcss.config.cjs", "public", "src", "tailwind.config.cjs", "tsconfig.json"}
 	cfg.Workflow = TypeScriptFrontendWorkflow{
 		Tags:                    []string{"*"},
 		BuildOnForkPullRequests: true,
@@ -261,7 +289,7 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 	}
 	for _, want := range []string{
 		"branches: [main]", "tags:", "      - \"*\"", "!cancelled()", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc",
-		"name: \"astro-dist\"", "path: \"dist/\"", "rm -rf dist && just export-site",
+		"name: \"astro-dist\"", "path: \"dist/\"", "- run: just export-site",
 		"actions/upload-artifact@v7", "actions/download-artifact@v8", "aws-actions/configure-aws-credentials@v6",
 		"- run: just build-notion-cli",
 		"github.event_name == 'push'", "github.ref == 'refs/heads/main'", "startsWith(github.ref, 'refs/tags/')",
@@ -272,7 +300,13 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 			t.Errorf("workflow does not contain %q", want)
 		}
 	}
-	for _, want := range []string{"bun --bun ./node_modules/astro/astro.js check", "serve: install", "preview: build", "export-site: build", "update-youtube-json: install", "build-notion-cli:"} {
+	if strings.Contains(string(workflow), "just package \"astro-blog\"") || strings.Contains(string(workflow), "rm -rf dist && just export-site") {
+		t.Error("artifact workflow packages separately from the output it uploads")
+	}
+	for _, want := range []string{
+		"node ./node_modules/.bin/astro check", "serve: install", "preview: build", "export-site:",
+		"vorpal build --path 'astro-blog'", "cp -R \"$artifact/.\" 'dist/'", "update-youtube-json: install", "build-notion-cli:",
+	} {
 		if !strings.Contains(string(justfile), want) {
 			t.Errorf("justfile does not contain %q", want)
 		}
@@ -499,6 +533,64 @@ func TestTypeScriptFrontendVorpalProgramBuildsFrontend(t *testing.T) {
 			t.Errorf("%s contains %q", typeScriptFrontendVorpalProgram, absent)
 		}
 	}
+	if strings.Contains(src, "packageTools") {
+		t.Error("default frontend package unexpectedly declares package tools")
+	}
+}
+
+func TestTypeScriptFrontendPackageAliasesAreTargetAware(t *testing.T) {
+	cfg := NewTypeScriptFrontendConfig(Config{Name: "demo", Template: TypeScriptFrontendName})
+	cfg.Vorpal.PackageTools = []string{"missing:0.0.0"}
+	typeScriptFrontendRender(t, cfg)
+	src := goLambdaReadFile(t, typeScriptFrontendVorpalProgram)
+
+	if got := typeScriptFrontendArray(t, src, "packageTools"); !slices.Equal(got, cfg.PackageTools()) {
+		t.Errorf("packageTools = %q, want %q", got, cfg.PackageTools())
+	}
+	if slices.Contains(typeScriptFrontendArray(t, src, "tools"), "missing:0.0.0") {
+		t.Error("unavailable package-only tool leaked into the development environment")
+	}
+	for _, want := range []string{
+		"const packageToolDigests: string[] = [bun];",
+		"packageToolDigests.push(await context.fetchArtifactAlias(alias));",
+		"await shell(context, packageToolDigests, [], buildScript, [])",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("%s does not contain %q", typeScriptFrontendVorpalProgram, want)
+		}
+	}
+	devTarget := strings.Index(src, "if (target === devEnvironment) {")
+	packageTarget := strings.Index(src, "} else if (target === frontend) {")
+	devAliasFetch := strings.Index(src, "toolDigests.push(await context.fetchArtifactAlias(alias));")
+	packageAliasFetch := strings.Index(src, "packageToolDigests.push(await context.fetchArtifactAlias(alias));")
+	contextRun := strings.Index(src, "await context.run();")
+	if devTarget < 0 || devAliasFetch <= devTarget || devAliasFetch >= packageTarget {
+		t.Errorf("development aliases are not resolved only in the development target branch:\n%s", src)
+	}
+	if packageTarget < 0 || packageAliasFetch <= packageTarget || packageAliasFetch >= contextRun {
+		t.Errorf("package-only aliases are not resolved only in the package target branch:\n%s", src)
+	}
+}
+
+func TestTypeScriptFrontendBunTargetBuildsOnlyBun(t *testing.T) {
+	typeScriptFrontendRender(t, NewTypeScriptFrontendConfig(Config{Name: "demo", Template: TypeScriptFrontendName}))
+	src := goLambdaReadFile(t, typeScriptFrontendVorpalProgram)
+
+	bunTarget := strings.Index(src, "} else if (target === bunArtifact) {")
+	if bunTarget < 0 {
+		t.Fatalf("%s does not dispatch the direct Bun artifact target:\n%s", typeScriptFrontendVorpalProgram, src)
+	}
+	bunBranchEnd := strings.Index(src[bunTarget:], "} else {")
+	if bunBranchEnd < 0 {
+		t.Fatalf("%s does not close the Bun target branch:\n%s", typeScriptFrontendVorpalProgram, src)
+	}
+	bunBranch := src[bunTarget : bunTarget+bunBranchEnd]
+	if !strings.Contains(bunBranch, "await buildBun(context);") {
+		t.Error("Bun target does not build the Bun artifact")
+	}
+	if strings.Contains(bunBranch, "fetchArtifactAlias") || strings.Contains(bunBranch, "TypeScriptDevelopmentEnvironment") {
+		t.Error("Bun target unexpectedly resolves development or package-only aliases")
+	}
 }
 
 // Vorpal.toml names the TypeScript program and builds it from the lockfile,
@@ -538,6 +630,7 @@ func TestTypeScriptFrontendVorpalProgramQuotesValues(t *testing.T) {
 		},
 		"odd values": func(c *TypeScriptFrontendConfig) {
 			c.Vorpal.Tools = []string{`a"b:1`, `c\d:2`, "e`${f}`:3"}
+			c.Vorpal.PackageTools = []string{`p"q:1`, `r\s:2`}
 			c.Vorpal.Includes = []string{`src/"x"`, `back\slash`}
 		},
 	} {
@@ -551,6 +644,11 @@ func TestTypeScriptFrontendVorpalProgramQuotesValues(t *testing.T) {
 			}
 			if got := typeScriptFrontendArray(t, src, "sourceIncludes"); !slices.Equal(got, cfg.SourceIncludes()) {
 				t.Errorf("sourceIncludes = %q, want %q", got, cfg.SourceIncludes())
+			}
+			if len(cfg.PackageTools()) > 0 {
+				if got := typeScriptFrontendArray(t, src, "packageTools"); !slices.Equal(got, cfg.PackageTools()) {
+					t.Errorf("packageTools = %q, want %q", got, cfg.PackageTools())
+				}
 			}
 			if strings.Contains(src, "<no value>") {
 				t.Errorf("%s has an unrendered value:\n%s", typeScriptFrontendVorpalProgram, src)
@@ -760,8 +858,8 @@ func TestTypeScriptFrontendWorkflowHardening(t *testing.T) {
 }
 
 // The check job runs the scans, `just check` and `vuln-scan` in that order,
-// with `test` last only when scripts.test is set; build packages the
-// frontend with Vorpal after generate.
+// with `test` last only when scripts.test is set; build uses Vorpal after
+// generate, copying the package when an artifact upload is configured.
 func TestTypeScriptFrontendWorkflowSteps(t *testing.T) {
 	typeScriptFrontendRender(t, typeScriptFrontendPortalConfig())
 	wf := scanJobsWorkflow{}

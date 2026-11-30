@@ -3,8 +3,7 @@
 # Do not edit it by hand. Listing a path in .bcignore opts that file
 # out of generation.
 
-# build runs the package.json build script natively into {{ .Output }}/. CI
-# runs `package` instead.
+# build runs the package.json build script natively into {{ .Output }}/.
 build: install
 {{- if .Commands.Build }}
     {{ .Commands.Build }}
@@ -40,8 +39,13 @@ preview: build
 {{ end -}}
 
 {{ if .Workflow.ArtifactName -}}
-export-site: build
-    @true
+export-site:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    artifact="$(vorpal build --path '{{ .Name }}')"
+    rm -rf '{{ .Output }}'
+    mkdir -p '{{ .Output }}'
+    cp -R "$artifact/." '{{ .Output }}/'
 {{ end -}}
 
 {{ if .Commands.YouTube -}}
