@@ -237,6 +237,7 @@ const buildScript = [
 // @altf4llc/vorpal-sdk 0.6.0 does not export. The inputs match it, so this
 // is the bun the development environment already carries.
 const bunVersion = "1.4.4";
+const bunArtifact = "bun";
 
 function bunTarget(system: string): string {
   switch (system) {
@@ -265,7 +266,7 @@ chmod +x "$VORPAL_OUTPUT/bin/bun"
 `;
   const step = await shell(context, [], [], script, []);
 
-  return new Artifact("bun", [step], SYSTEMS)
+  return new Artifact(bunArtifact, [step], SYSTEMS)
     .withAliases([`bun:${bunVersion}`])
     .withSources([source])
     .build(context);
@@ -295,6 +296,8 @@ async function main(): Promise<void> {
     await new Artifact(frontend, [step], SYSTEMS)
       .withSources([source])
       .build(context);
+  } else if (target === bunArtifact) {
+    await buildBun(context);
   } else {
     throw new Error(`unknown frontend artifact target: ${target}`);
   }

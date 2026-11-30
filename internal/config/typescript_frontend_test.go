@@ -572,6 +572,27 @@ func TestTypeScriptFrontendPackageAliasesAreTargetAware(t *testing.T) {
 	}
 }
 
+func TestTypeScriptFrontendBunTargetBuildsOnlyBun(t *testing.T) {
+	typeScriptFrontendRender(t, NewTypeScriptFrontendConfig(Config{Name: "demo", Template: TypeScriptFrontendName}))
+	src := goLambdaReadFile(t, typeScriptFrontendVorpalProgram)
+
+	bunTarget := strings.Index(src, "} else if (target === bunArtifact) {")
+	if bunTarget < 0 {
+		t.Fatalf("%s does not dispatch the direct Bun artifact target:\n%s", typeScriptFrontendVorpalProgram, src)
+	}
+	bunBranchEnd := strings.Index(src[bunTarget:], "} else {")
+	if bunBranchEnd < 0 {
+		t.Fatalf("%s does not close the Bun target branch:\n%s", typeScriptFrontendVorpalProgram, src)
+	}
+	bunBranch := src[bunTarget : bunTarget+bunBranchEnd]
+	if !strings.Contains(bunBranch, "await buildBun(context);") {
+		t.Error("Bun target does not build the Bun artifact")
+	}
+	if strings.Contains(bunBranch, "fetchArtifactAlias") || strings.Contains(bunBranch, "TypeScriptDevelopmentEnvironment") {
+		t.Error("Bun target unexpectedly resolves development or package-only aliases")
+	}
+}
+
 // Vorpal.toml names the TypeScript program and builds it from the lockfile,
 // package.json and tsconfig.json alone.
 func TestTypeScriptFrontendVorpalTomlUsesTypeScript(t *testing.T) {
