@@ -250,6 +250,8 @@ func TestTerraformSharedEnvYAMLQuotingSurvivesUnrelatedJobOverlays(t *testing.T)
 }
 
 func TestTerraformJustfileAddsCustomChecksAndPrerequisites(t *testing.T) {
+	requireTerraformTestCommands(t, "just", "bash")
+
 	terraformVorpalRender(t, map[string]any{
 		"justfile": map[string]any{
 			"checkRecipes":       []any{"fmt-check", "test"},

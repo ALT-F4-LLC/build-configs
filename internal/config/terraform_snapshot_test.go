@@ -110,6 +110,8 @@ func TestTerraformEntraExampleSnapshot(t *testing.T) {
 }
 
 func TestTerraformEntraExampleJustfileParsesAndPassesDopplerHelperChecks(t *testing.T) {
+	requireTerraformTestCommands(t, "just", "bash", "jq")
+
 	tf := terraformEntraExampleConfig(t)
 	helperTest, err := os.ReadFile(filepath.Join("testdata", "terraform-entra-doppler-login.sh"))
 	if err != nil {
@@ -149,6 +151,8 @@ func TestTerraformEntraExampleJustfileParsesAndPassesDopplerHelperChecks(t *test
 }
 
 func TestTerraformEntraOwnerGuardBlocksPlanAndApply(t *testing.T) {
+	requireTerraformTestCommands(t, "just", "jq")
+
 	tf := terraformEntraExampleConfig(t)
 	root := t.TempDir()
 	t.Chdir(root)
@@ -184,6 +188,15 @@ func TestTerraformEntraOwnerGuardBlocksPlanAndApply(t *testing.T) {
 		}
 		if _, err := os.Stat(logPath); !os.IsNotExist(err) {
 			t.Fatalf("just %s invoked Terraform despite the failed owners guard (stat error: %v)", recipe, err)
+		}
+	}
+}
+
+func requireTerraformTestCommands(t *testing.T, commands ...string) {
+	t.Helper()
+	for _, command := range commands {
+		if _, err := exec.LookPath(command); err != nil {
+			t.Skipf("Terraform test requires %s on PATH: %v", command, err)
 		}
 	}
 }
