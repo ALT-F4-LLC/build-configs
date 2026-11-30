@@ -425,7 +425,7 @@ func TestTerraformScaffoldRefreshHonorsIgnoredPackageManifest(t *testing.T) {
 		t.Fatalf("Render with ignored package manifest: %v", err)
 	}
 	for name, want := range map[string]string{"package.json": packageJSON, "bun.lock": bunLock} {
-		got, err := os.ReadFile(name)
+		got, err := os.ReadFile(name) //nolint:gosec // name is a fixed package.json or bun.lock fixture in t.TempDir
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -452,7 +452,7 @@ func TestTerraformScaffoldRefreshRejectsMalformedManifestWithoutWrites(t *testin
 		t.Fatalf("Render error = %v, want malformed manifest error", err)
 	}
 	for name, want := range map[string]string{"package.json": packageJSON, "bun.lock": bunLock} {
-		got, err := os.ReadFile(name)
+		got, err := os.ReadFile(name) //nolint:gosec // name is a fixed package.json or bun.lock fixture in t.TempDir
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -499,7 +499,7 @@ func TestTerraformScaffoldRefreshRequiresCompletePackageLockPair(t *testing.T) {
 					}
 					continue
 				}
-				got, err := os.ReadFile(name)
+				got, err := os.ReadFile(name) //nolint:gosec // name is a fixed package.json or bun.lock fixture in t.TempDir
 				if err != nil {
 					t.Fatal(err)
 				}

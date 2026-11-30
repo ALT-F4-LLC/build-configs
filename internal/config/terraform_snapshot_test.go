@@ -135,7 +135,7 @@ func TestTerraformEntraExampleJustfileParsesAndPassesDopplerHelperChecks(t *test
 	if err := os.Mkdir(testsDir, 0o750); err != nil {
 		t.Fatalf("create isolated tests directory: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(testsDir, "doppler-login.sh"), helperTest, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(testsDir, "doppler-login.sh"), helperTest, 0o600); err != nil { //nolint:gosec // writes the helper into this test's isolated temp directory
 		t.Fatalf("copy Doppler helper test: %v", err)
 	}
 	cmd = exec.Command("bash", "tests/doppler-login.sh")
@@ -161,13 +161,13 @@ func TestTerraformEntraOwnerGuardBlocksPlanAndApply(t *testing.T) {
 		t.Fatalf("create mock bin directory: %v", err)
 	}
 	terraform := filepath.Join(binDir, "terraform")
-	if err := os.WriteFile(terraform, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TERRAFORM_CALL_LOG\"\n"), 0o700); err != nil {
+	if err := os.WriteFile(terraform, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TERRAFORM_CALL_LOG\"\n"), 0o700); err != nil { //nolint:gosec // the fake terraform command must be executable for the guard test
 		t.Fatalf("write mock terraform: %v", err)
 	}
 
 	for _, recipe := range []string{"plan", "apply"} {
 		logPath := filepath.Join(root, recipe+".terraform.log")
-		cmd := exec.Command("just", recipe)
+		cmd := exec.Command("just", recipe) //nolint:gosec // recipe is selected from the fixed plan/apply list above
 		cmd.Dir = root
 		cmd.Env = []string{
 			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
