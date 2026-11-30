@@ -515,17 +515,17 @@ func TestTypeScriptFrontendVorpalProgramBuildsFrontend(t *testing.T) {
 	}
 }
 
-func TestTypeScriptFrontendPackageToolsAreBuildOnly(t *testing.T) {
+func TestTypeScriptFrontendPackageAliasesAreTargetAware(t *testing.T) {
 	cfg := NewTypeScriptFrontendConfig(Config{Name: "demo", Template: TypeScriptFrontendName})
-	cfg.Vorpal.PackageTools = []string{"nodejs:26.13.1"}
+	cfg.Vorpal.PackageTools = []string{"missing:0.0.0"}
 	typeScriptFrontendRender(t, cfg)
 	src := goLambdaReadFile(t, typeScriptFrontendVorpalProgram)
 
 	if got := typeScriptFrontendArray(t, src, "packageTools"); !slices.Equal(got, cfg.PackageTools()) {
 		t.Errorf("packageTools = %q, want %q", got, cfg.PackageTools())
 	}
-	if slices.Contains(typeScriptFrontendArray(t, src, "tools"), "nodejs:26.13.1") {
-		t.Error("package-only NodeJS tool leaked into the development environment")
+	if slices.Contains(typeScriptFrontendArray(t, src, "tools"), "missing:0.0.0") {
+		t.Error("unavailable package-only tool leaked into the development environment")
 	}
 	for _, want := range []string{
 		"const packageToolDigests: string[] = [bun];",
@@ -535,6 +535,17 @@ func TestTypeScriptFrontendPackageToolsAreBuildOnly(t *testing.T) {
 		if !strings.Contains(src, want) {
 			t.Errorf("%s does not contain %q", typeScriptFrontendVorpalProgram, want)
 		}
+	}
+	devTarget := strings.Index(src, "if (target === devEnvironment) {")
+	packageTarget := strings.Index(src, "} else if (target === frontend) {")
+	devAliasFetch := strings.Index(src, "toolDigests.push(await context.fetchArtifactAlias(alias));")
+	packageAliasFetch := strings.Index(src, "packageToolDigests.push(await context.fetchArtifactAlias(alias));")
+	contextRun := strings.Index(src, "await context.run();")
+	if devTarget < 0 || devAliasFetch <= devTarget || devAliasFetch >= packageTarget {
+		t.Errorf("development aliases are not resolved only in the development target branch:\n%s", src)
+	}
+	if packageTarget < 0 || packageAliasFetch <= packageTarget || packageAliasFetch >= contextRun {
+		t.Errorf("package-only aliases are not resolved only in the package target branch:\n%s", src)
 	}
 }
 

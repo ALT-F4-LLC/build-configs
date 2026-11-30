@@ -275,26 +275,30 @@ chmod +x "$VORPAL_OUTPUT/bin/bun"
 async function main(): Promise<void> {
   const context = ConfigContext.create();
 
-  const toolDigests: string[] = [];
-  for (const alias of tools) {
-    toolDigests.push(await context.fetchArtifactAlias(alias));
+  const target = context.getArtifactName();
+  if (target === devEnvironment) {
+    const toolDigests: string[] = [];
+    for (const alias of tools) {
+      toolDigests.push(await context.fetchArtifactAlias(alias));
+    }
+
+    await new TypeScriptDevelopmentEnvironment(devEnvironment, SYSTEMS)
+      .withArtifacts(toolDigests)
+      .build(context);
+  } else if (target === frontend) {
+    const bun = await buildBun(context);
+    const step = await shell(context, [bun], [], buildScript, []);
+    const source = new ArtifactSource(frontend, ".")
+      .withExcludes(sourceExcludes)
+      .withIncludes(sourceIncludes)
+      .build();
+
+    await new Artifact(frontend, [step], SYSTEMS)
+      .withSources([source])
+      .build(context);
+  } else {
+    throw new Error(`unknown frontend artifact target: ${target}`);
   }
-
-  // The TypeScript development environment carries the SDK's bun.
-  await new TypeScriptDevelopmentEnvironment(devEnvironment, SYSTEMS)
-    .withArtifacts(toolDigests)
-    .build(context);
-
-  const bun = await buildBun(context);
-  const step = await shell(context, [bun], [], buildScript, []);
-  const source = new ArtifactSource(frontend, ".")
-    .withExcludes(sourceExcludes)
-    .withIncludes(sourceIncludes)
-    .build();
-
-  await new Artifact(frontend, [step], SYSTEMS)
-    .withSources([source])
-    .build(context);
 
   await context.run();
 }

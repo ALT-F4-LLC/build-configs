@@ -104,34 +104,38 @@ chmod +x "$VORPAL_OUTPUT/bin/bun"
 async function main(): Promise<void> {
   const context = ConfigContext.create();
 
-  const toolDigests: string[] = [];
-  for (const alias of tools) {
-    toolDigests.push(await context.fetchArtifactAlias(alias));
-  }
+  const target = context.getArtifactName();
+  if (target === devEnvironment) {
+    const toolDigests: string[] = [];
+    for (const alias of tools) {
+      toolDigests.push(await context.fetchArtifactAlias(alias));
+    }
 
-  // The TypeScript development environment carries the SDK's bun.
-  await new TypeScriptDevelopmentEnvironment(devEnvironment, SYSTEMS)
-    .withArtifacts(toolDigests)
-    .build(context);
-
-  const bun = await buildBun(context);
+    await new TypeScriptDevelopmentEnvironment(devEnvironment, SYSTEMS)
+      .withArtifacts(toolDigests)
+      .build(context);
+  } else if (target === frontend) {
+    const bun = await buildBun(context);
 {{- if .PackageTools }}
-  const packageToolDigests: string[] = [bun];
-  for (const alias of packageTools) {
-    packageToolDigests.push(await context.fetchArtifactAlias(alias));
-  }
-  const step = await shell(context, packageToolDigests, [], buildScript, []);
+    const packageToolDigests: string[] = [bun];
+    for (const alias of packageTools) {
+      packageToolDigests.push(await context.fetchArtifactAlias(alias));
+    }
+    const step = await shell(context, packageToolDigests, [], buildScript, []);
 {{- else }}
-  const step = await shell(context, [bun], [], buildScript, []);
+    const step = await shell(context, [bun], [], buildScript, []);
 {{- end }}
-  const source = new ArtifactSource(frontend, ".")
-    .withExcludes(sourceExcludes)
-    .withIncludes(sourceIncludes)
-    .build();
+    const source = new ArtifactSource(frontend, ".")
+      .withExcludes(sourceExcludes)
+      .withIncludes(sourceIncludes)
+      .build();
 
-  await new Artifact(frontend, [step], SYSTEMS)
-    .withSources([source])
-    .build(context);
+    await new Artifact(frontend, [step], SYSTEMS)
+      .withSources([source])
+      .build(context);
+  } else {
+    throw new Error(`unknown frontend artifact target: ${target}`);
+  }
 
   await context.run();
 }
