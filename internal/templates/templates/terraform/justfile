@@ -7,8 +7,7 @@ build:
     terraform init -backend=false
     terraform validate
 
-check:
-    terraform fmt -check
+{{ .Justfile.CheckRecipeBlock }}
 
 docs:
     terraform-docs markdown table \
@@ -30,8 +29,9 @@ validate:
 package:
     vorpal build --path {{ .ShellQuotedDevEnvironment }}
 
-plan *ARGS:
+{{ .Justfile.PlanRecipeHeader }}
     terraform plan -out "terraform.tfplan" {{"{{"}} ARGS {{"}}"}}
 
-apply:
+{{ .Justfile.ApplyRecipeHeader }}
     terraform apply "terraform.tfplan"
+{{- .Justfile.ExtraRecipesBlock }}

@@ -3,8 +3,10 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -78,6 +80,223 @@ func TestTerraformConcurrencyIsolatesPullRequestPlans(t *testing.T) {
 	}
 }
 
+func TestTerraformSerializePlansUsesSharedStateLock(t *testing.T) {
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{"serializePlans": true},
+	})
+
+	if got := jobs["plan"].Concurrency.Group; got != "tf-lock" {
+		t.Errorf("plan concurrency group = %q, want tf-lock", got)
+	}
+	_, plan := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Run, "just plan")
+	})
+	if got := plan.Run; got != "just plan" {
+		t.Errorf("plan step run = %q, want just plan without disabling the state lock", got)
+	}
+}
+
+func TestTerraformWorkflowMergesJobEnvAndRendersCustomSteps(t *testing.T) {
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"env": map[string]any{
+				"ARM_CLIENT_ID": "shared-client",
+				"ARM_TENANT_ID": "tenant",
+			},
+			"plan": map[string]any{
+				"env": map[string]any{
+					"ARM_CLIENT_ID":       "plan-client",
+					"DOPPLER_IDENTITY_ID": "plan-doppler",
+				},
+				"steps": []any{map[string]any{"name": "Doppler login (plan)", "run": "just doppler-login"}},
+			},
+			"apply": map[string]any{
+				"env": map[string]any{
+					"ARM_CLIENT_ID":       "apply-client",
+					"DOPPLER_IDENTITY_ID": "apply-doppler",
+				},
+				"steps": []any{map[string]any{"name": "Doppler login (apply)", "run": "just doppler-login"}},
+			},
+		},
+	})
+
+	if got := jobs["plan"].Env["ARM_CLIENT_ID"]; got != "plan-client" {
+		t.Errorf("plan ARM_CLIENT_ID = %q, want plan-client", got)
+	}
+	if got := jobs["apply"].Env["ARM_CLIENT_ID"]; got != "apply-client" {
+		t.Errorf("apply ARM_CLIENT_ID = %q, want apply-client", got)
+	}
+	for _, name := range []string{"plan", "apply"} {
+		job := jobs[name]
+		if got := job.Env["ARM_TENANT_ID"]; got != "tenant" {
+			t.Errorf("%s ARM_TENANT_ID = %q, want shared tenant; env=%#v", name, got, job.Env)
+		}
+	}
+
+	planStepIndex, planStep := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return s.Name == "Doppler login (plan)"
+	})
+	planInitIndex, _ := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return s.Run == "just init"
+	})
+	if planStepIndex < 0 || planInitIndex < 0 || planStepIndex >= planInitIndex || planStep.Run != "just doppler-login" {
+		t.Errorf("plan custom step order/run = (%d, %d, %q), want login before init", planStepIndex, planInitIndex, planStep.Run)
+	}
+	applyStepIndex, applyStep := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
+		return s.Name == "Doppler login (apply)"
+	})
+	applyInitIndex, _ := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
+		return s.Run == terraformApplyInitRun
+	})
+	if applyStepIndex < 0 || applyInitIndex < 0 || applyStepIndex >= applyInitIndex || applyStep.Run != "just doppler-login" {
+		t.Errorf("apply custom step order/run = (%d, %d, %q), want login before init", applyStepIndex, applyInitIndex, applyStep.Run)
+	}
+
+	workflow := terraformVorpalReadFile(t, terraformCIWorkflowPath)
+	if got := strings.Count(workflow, "ARM_CLIENT_ID:"); got != 2 {
+		t.Errorf("workflow contains %d ARM_CLIENT_ID keys, want one in each job\n%s", got, workflow)
+	}
+}
+
+func TestTerraformJobAndStepEnvValuesRoundTripAsSafeStrings(t *testing.T) {
+	jobValues := map[string]any{
+		"BOOLEAN":   "true",
+		"COLON":     "prefix: suffix",
+		"HASH":      "prefix # suffix",
+		"MULTILINE": "first\nsecond",
+	}
+	stepValues := map[string]any{
+		"STEP_BOOLEAN":   "false",
+		"STEP_COLON":     "prefix: suffix",
+		"STEP_HASH":      "prefix # suffix",
+		"STEP_MULTILINE": "first\nsecond",
+	}
+	applyValues := map[string]any{
+		"APPLY_BOOLEAN":   "false",
+		"APPLY_COLON":     "apply: suffix",
+		"APPLY_HASH":      "apply # suffix",
+		"APPLY_MULTILINE": "apply first\napply second",
+	}
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"env":   map[string]any{"SHARED_NOTE": "shared-note"},
+			"plan":  map[string]any{"env": jobValues, "steps": []any{map[string]any{"name": "env check", "run": "true", "env": stepValues}}},
+			"apply": map[string]any{"env": applyValues, "steps": []any{map[string]any{"name": "env check", "run": "true", "env": stepValues}}},
+		},
+	})
+
+	for key, want := range jobValues {
+		if got := jobs["plan"].Env[key]; got != want {
+			t.Errorf("plan env %s = %q, want %q", key, got, want)
+		}
+	}
+	if got := jobs["plan"].Env["SHARED_NOTE"]; got != "shared-note" {
+		t.Errorf("shared overlay env = %q, want original string", got)
+	}
+	for key, want := range applyValues {
+		if got := jobs["apply"].Env[key]; got != want {
+			t.Errorf("apply env %s = %q, want %q", key, got, want)
+		}
+	}
+	_, step := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool { return s.Name == "env check" })
+	for key, want := range stepValues {
+		if got := step.Env[key]; got != want {
+			t.Errorf("step env %s = %q, want %q", key, got, want)
+		}
+	}
+	_, step = terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool { return s.Name == "env check" })
+	for key, want := range stepValues {
+		if got := step.Env[key]; got != want {
+			t.Errorf("apply step env %s = %q, want %q", key, got, want)
+		}
+	}
+
+	workflow := terraformVorpalReadFile(t, terraformCIWorkflowPath)
+	for _, want := range []string{
+		`COLON: "prefix: suffix"`,
+		`HASH: "prefix # suffix"`,
+		`MULTILINE: "first\nsecond"`,
+		`BOOLEAN: "true"`,
+		`STEP_MULTILINE: "first\nsecond"`,
+		`APPLY_COLON: "apply: suffix"`,
+		`APPLY_MULTILINE: "apply first\napply second"`,
+	} {
+		if !strings.Contains(workflow, want) {
+			t.Errorf("workflow does not quote unsafe environment value %s", want)
+		}
+	}
+}
+
+func TestTerraformSharedEnvYAMLQuotingSurvivesUnrelatedJobOverlays(t *testing.T) {
+	const sharedValue = "\"" + "$" + "{{ vars.ENTRA_OWNERS }}" + "\""
+	const expectedValue = "$" + "{{ vars.ENTRA_OWNERS }}"
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"env":   map[string]any{"TF_VAR_owners": sharedValue},
+			"plan":  map[string]any{"env": map[string]any{"PLAN_ONLY": "plan-value"}},
+			"apply": map[string]any{"env": map[string]any{"APPLY_ONLY": "apply-value"}},
+		},
+	})
+
+	for _, name := range []string{"plan", "apply"} {
+		if got := jobs[name].Env["TF_VAR_owners"]; got != expectedValue {
+			t.Errorf("%s shared TF_VAR_owners = %q, want %q", name, got, expectedValue)
+		}
+	}
+	workflow := terraformVorpalReadFile(t, terraformCIWorkflowPath)
+	expectedRendered := "TF_VAR_owners: \"" + "$" + "{{ vars.ENTRA_OWNERS }}" + "\""
+	if got := strings.Count(workflow, expectedRendered); got != 2 {
+		t.Errorf("workflow contains %d shared TF_VAR_owners values, want one per job:\n%s", got, workflow)
+	}
+}
+
+func TestTerraformJustfileAddsCustomChecksAndPrerequisites(t *testing.T) {
+	requireTerraformTestCommands(t, "just", "bash")
+
+	terraformVorpalRender(t, map[string]any{
+		"justfile": map[string]any{
+			"checkRecipes":       []any{"fmt-check", "test"},
+			"planPrerequisites":  []any{"require-owners"},
+			"applyPrerequisites": []any{"require-owners"},
+			"extraRecipes":       "fmt-check:\n    printf 'fmt-check\\n' >> \"$CHECK_LOG\"\n\ntest:\n    bash tests/doppler-login.sh\n\nrequire-owners:\n    test -n \"$TF_VAR_owners\"\n\ndoppler-login:\n    echo login\n",
+		},
+	})
+
+	justfile := terraformVorpalReadFile(t, "justfile")
+	for _, want := range []string{
+		"check: fmt-check test",
+		"plan *ARGS: require-owners",
+		"apply: require-owners",
+		"bash tests/doppler-login.sh",
+		"require-owners:",
+		"doppler-login:",
+	} {
+		if !strings.Contains(justfile, want) {
+			t.Errorf("generated justfile missing %q:\n%s", want, justfile)
+		}
+	}
+
+	t.Setenv("CHECK_LOG", "check.log")
+	if err := os.Mkdir("tests", 0o750); err != nil {
+		t.Fatalf("create mocked tests directory: %v", err)
+	}
+	if err := os.WriteFile("tests/doppler-login.sh", []byte("printf 'test\\n' >> \"$CHECK_LOG\"\n"), 0o600); err != nil {
+		t.Fatalf("write mocked helper test: %v", err)
+	}
+	cmd := exec.Command("just", "check")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("just check failed: %v\n%s", err, output)
+	}
+	got, err := os.ReadFile("check.log")
+	if err != nil {
+		t.Fatalf("read mocked check log: %v", err)
+	}
+	if string(got) != "fmt-check\ntest\n" {
+		t.Errorf("check prerequisites ran %q, want fmt-check then test", got)
+	}
+}
+
 func TestTerraformPlanSkipsStateLockOnPullRequestsOnly(t *testing.T) {
 	jobs := terraformPlanRender(t, nil)
 
@@ -116,6 +335,12 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	})
 	if uploadIndex < 0 {
 		t.Fatal("plan job has no tf-plan artifact upload")
+	}
+	if upload.If != "" {
+		t.Errorf("default plan artifact if = %q, want no condition", upload.If)
+	}
+	if _, ok := upload.With["retention-days"]; ok {
+		t.Errorf("default plan artifact has retention-days %q, want repository default", upload.With["retention-days"])
 	}
 	for _, file := range []string{"terraform.tfplan", ".terraform.lock.hcl"} {
 		if !strings.Contains(upload.With["path"], file) {
@@ -160,6 +385,51 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	justfile := terraformVorpalReadFile(t, "justfile")
 	if !strings.Contains(justfile, "init:\n    terraform init\n") || strings.Contains(justfile, "init-readonly:") {
 		t.Errorf("justfile must retain the existing init recipe without adding init-readonly:\n%s", justfile)
+	}
+}
+
+func TestTerraformPlanArtifactConditionAndRetention(t *testing.T) {
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"planArtifact": map[string]any{
+				"if":            "github.ref == 'refs/heads/main'",
+				"retentionDays": 1,
+			},
+		},
+	})
+
+	_, upload := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == "tf-plan"
+	})
+	if upload.Uses == "" {
+		t.Fatal("plan job has no tf-plan artifact upload")
+	}
+	if upload.If != "github.ref == 'refs/heads/main'" {
+		t.Errorf("plan artifact if = %q, want main-only expression", upload.If)
+	}
+	if upload.With["retention-days"] != "1" {
+		t.Errorf("plan artifact retention-days = %q, want 1", upload.With["retention-days"])
+	}
+}
+
+func TestTerraformPlanArtifactRejectsInvalidRetentionDays(t *testing.T) {
+	for _, days := range []int{-1, 0, 91} {
+		t.Run(strconv.Itoa(days), func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			cfg := NewTerraformConfig(Config{Name: "demo", Template: TerraformName})
+			cfg.GitHub.PlanArtifact.RetentionDays = &days
+			err := cfg.Render()
+			if err == nil || !strings.Contains(err.Error(), "retentionDays must be between 1 and 90") {
+				t.Fatalf("Render error = %v, want invalid retention error", err)
+			}
+			entries, err := os.ReadDir(".")
+			if err != nil {
+				t.Fatalf("read render directory: %v", err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("invalid config wrote files: %v", entries)
+			}
+		})
 	}
 }
 

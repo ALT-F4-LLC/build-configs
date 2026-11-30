@@ -2,8 +2,12 @@ package config
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The terraform snapshots pin every rendered file. They reuse the -update flag
@@ -77,8 +81,158 @@ func TestTerraformSnapshot(t *testing.T) {
 			if err := tc.config().Render(); err != nil {
 				t.Fatalf("Render: %v", err)
 			}
+			if _, err := os.Stat("package.json"); err != nil {
+				t.Fatalf("Render did not write default package.json in %s: %v", out, err)
+			}
 
 			terraformModuleCompareGolden(t, golden, terraformModuleSnapshot(t, root))
 		})
 	}
+}
+
+func TestTerraformEntraExampleSnapshot(t *testing.T) {
+	tf := terraformEntraExampleConfig(t)
+
+	golden, err := filepath.Abs(filepath.Join("testdata", "terraform-entra.golden"))
+	if err != nil {
+		t.Fatalf("resolve golden path: %v", err)
+	}
+	root := t.TempDir()
+	out := filepath.Join(root, "out")
+	if err := os.Mkdir(out, 0o750); err != nil {
+		t.Fatalf("create render dir: %v", err)
+	}
+	t.Chdir(out)
+	if err := tf.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	var workflow struct {
+		Jobs map[string]terraformPlanJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(terraformVorpalReadFile(t, terraformCIWorkflowPath)), &workflow); err != nil {
+		t.Fatalf("parse Entra example workflow: %v", err)
+	}
+	_, upload := terraformPlanFindStep(workflow.Jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == "tf-plan"
+	})
+	if upload.If != "github.ref == 'refs/heads/main'" {
+		t.Errorf("Entra plan artifact if = %q, want main-only expression", upload.If)
+	}
+	if upload.With["retention-days"] != "1" {
+		t.Errorf("Entra plan artifact retention-days = %q, want 1", upload.With["retention-days"])
+	}
+	terraformModuleCompareGolden(t, golden, terraformModuleSnapshot(t, root))
+}
+
+func TestTerraformEntraExampleJustfileParsesAndPassesDopplerHelperChecks(t *testing.T) {
+	requireTerraformTestCommands(t, "just", "bash", "jq")
+
+	tf := terraformEntraExampleConfig(t)
+	helperTest, err := os.ReadFile(filepath.Join("testdata", "terraform-entra-doppler-login.sh"))
+	if err != nil {
+		t.Fatalf("read copied Doppler helper test: %v", err)
+	}
+
+	root := t.TempDir()
+	t.Chdir(root)
+	if err := tf.Render(); err != nil {
+		t.Fatalf("Render Entra example: %v", err)
+	}
+
+	cmd := exec.Command("just", "--list")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("just could not parse the generated justfile: %v\n%s", err, output)
+	}
+	if !strings.Contains(string(output), "doppler-login") {
+		t.Fatalf("generated justfile does not list doppler-login:\n%s", output)
+	}
+
+	testsDir := filepath.Join(root, "tests")
+	if err := os.Mkdir(testsDir, 0o750); err != nil {
+		t.Fatalf("create isolated tests directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(testsDir, "doppler-login.sh"), helperTest, 0o600); err != nil { //nolint:gosec // writes the helper into this test's isolated temp directory
+		t.Fatalf("copy Doppler helper test: %v", err)
+	}
+	cmd = exec.Command("bash", "tests/doppler-login.sh")
+	output, err = cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Doppler helper test failed against the generated justfile: %v\n%s", err, output)
+	}
+	if !strings.Contains(string(output), "Doppler login checks passed") {
+		t.Fatalf("Doppler helper test did not report success:\n%s", output)
+	}
+}
+
+func TestTerraformEntraOwnerGuardBlocksPlanAndApply(t *testing.T) {
+	requireTerraformTestCommands(t, "just", "jq")
+
+	tf := terraformEntraExampleConfig(t)
+	root := t.TempDir()
+	t.Chdir(root)
+	if err := tf.Render(); err != nil {
+		t.Fatalf("Render Entra example: %v", err)
+	}
+
+	binDir := filepath.Join(root, "bin")
+	if err := os.Mkdir(binDir, 0o750); err != nil {
+		t.Fatalf("create mock bin directory: %v", err)
+	}
+	terraform := filepath.Join(binDir, "terraform")
+	if err := os.WriteFile(terraform, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TERRAFORM_CALL_LOG\"\n"), 0o700); err != nil { //nolint:gosec // the fake terraform command must be executable for the guard test
+		t.Fatalf("write mock terraform: %v", err)
+	}
+
+	for _, recipe := range []string{"plan", "apply"} {
+		logPath := filepath.Join(root, recipe+".terraform.log")
+		cmd := exec.Command("just", recipe) //nolint:gosec // recipe is selected from the fixed plan/apply list above
+		cmd.Dir = root
+		cmd.Env = []string{
+			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"GITHUB_ACTIONS=true",
+			"TF_VAR_owners=[]",
+			"TERRAFORM_CALL_LOG=" + logPath,
+		}
+		output, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("just %s succeeded with an empty owners list:\n%s", recipe, output)
+		}
+		if !strings.Contains(string(output), "TF_VAR_owners must be a non-empty JSON list") {
+			t.Fatalf("just %s failed without the owners guard message:\n%s", recipe, output)
+		}
+		if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+			t.Fatalf("just %s invoked Terraform despite the failed owners guard (stat error: %v)", recipe, err)
+		}
+	}
+}
+
+func requireTerraformTestCommands(t *testing.T, commands ...string) {
+	t.Helper()
+	for _, command := range commands {
+		if _, err := exec.LookPath(command); err != nil {
+			t.Skipf("Terraform test requires %s on PATH: %v", command, err)
+		}
+	}
+}
+
+func terraformEntraExampleConfig(t *testing.T) TerraformConfig {
+	t.Helper()
+	manifest, err := os.ReadFile(filepath.Join("..", "..", "examples", "terraform-entra", "build-configs.yaml"))
+	if err != nil {
+		t.Fatalf("read Entra example: %v", err)
+	}
+	var cfg Config
+	if err := yaml.Unmarshal(manifest, &cfg); err != nil {
+		t.Fatalf("parse Entra example: %v", err)
+	}
+	templater, err := cfg.GetTemplater()
+	if err != nil {
+		t.Fatalf("get Entra templater: %v", err)
+	}
+	tf, ok := templater.(TerraformConfig)
+	if !ok {
+		t.Fatalf("Entra templater = %T, want TerraformConfig", templater)
+	}
+	return tf
 }

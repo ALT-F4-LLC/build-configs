@@ -1,0 +1,84 @@
+name: terraform-entra
+template: terraform
+visibility: private
+parameters:
+  providers:
+    - azuread
+    - doppler
+    - random
+    - time
+  github:
+    runsOn: altf4llc
+    serializePlans: true
+    planArtifact:
+      if: "github.ref == 'refs/heads/main'"
+      retentionDays: 1
+    env:
+      ARM_TENANT_ID: ${{ vars.ENTRA_TENANT_ID }}
+      ARM_USE_OIDC: "true"
+      TF_VAR_owners: ${{ vars.ENTRA_OWNERS }}
+    plan:
+      env:
+        ARM_CLIENT_ID: ${{ vars.ENTRA_PLAN_CLIENT_ID }}
+        DOPPLER_IDENTITY_ID: ${{ vars.DOPPLER_PLAN_IDENTITY_ID }}
+      steps:
+        - name: Sign in to Doppler (plan identity)
+          run: just doppler-login
+    apply:
+      env:
+        ARM_CLIENT_ID: ${{ vars.ENTRA_APPLY_CLIENT_ID }}
+        DOPPLER_IDENTITY_ID: ${{ vars.DOPPLER_APPLY_IDENTITY_ID }}
+      steps:
+        - name: Sign in to Doppler (apply identity)
+          run: just doppler-login
+  role:
+    planArn: arn:aws:iam::677459762413:role/altf4llc-gha-terraform-entra-plan
+    applyArn: arn:aws:iam::677459762413:role/altf4llc-gha-terraform-entra-apply
+    region: us-west-2
+  justfile:
+    checkRecipes:
+      - fmt-check
+      - test
+    planPrerequisites:
+      - require-owners
+    applyPrerequisites:
+      - require-owners
+    extraRecipes: |
+      plugin_dir := env("PLUGIN_DIR", "")
+      init_flags := "-backend=false -input=false" + if plugin_dir != "" { " -plugin-dir=" + plugin_dir } else { "" }
+
+      fmt-check:
+          terraform fmt -recursive -check
+
+      test: validate-offline
+          bash tests/doppler-login.sh
+          TF_DATA_DIR=.terraform-check/ci terraform -chdir=module/ci test
+          TF_DATA_DIR=.terraform-check/module terraform -chdir=module/entra test
+          TF_DATA_DIR=.terraform-check/root terraform test
+
+      validate-offline:
+          TF_DATA_DIR=.terraform-check/root terraform init {{ init_flags }} >/dev/null
+          TF_DATA_DIR=.terraform-check/root terraform validate
+          TF_DATA_DIR=.terraform-check/module terraform -chdir=module/entra init {{ init_flags }} >/dev/null
+          TF_DATA_DIR=.terraform-check/module terraform -chdir=module/entra validate
+          TF_DATA_DIR=.terraform-check/ci terraform -chdir=module/ci init {{ init_flags }} >/dev/null
+          TF_DATA_DIR=.terraform-check/ci terraform -chdir=module/ci validate
+
+      require-owners:
+          [ -z "${GITHUB_ACTIONS:-}" ] || jq -en 'env.TF_VAR_owners // "" | fromjson | type == "array" and length > 0' >/dev/null || { echo "TF_VAR_owners must be a non-empty JSON list of object IDs: set the ENTRA_OWNERS variable" >&2; exit 1; }
+
+      doppler-login:
+          #!/usr/bin/env bash
+          set -euo pipefail
+          : "${ACTIONS_ID_TOKEN_REQUEST_URL:?needs id-token: write on the job}"
+          : "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?needs id-token: write on the job}"
+          : "${DOPPLER_IDENTITY_ID:?set DOPPLER_IDENTITY_ID to the job Doppler identity ID}"
+          : "${GITHUB_ENV:?runs only in GitHub Actions}"
+          audience="https://github.com/${GITHUB_REPOSITORY_OWNER}"
+          oidc_token="$(curl -fsS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience}" | jq -er .value)"
+          echo "::add-mask::${oidc_token}"
+          doppler_token="$(jq -n --arg token "${oidc_token}" --arg identity "${DOPPLER_IDENTITY_ID}" '{token: $token, identity: $identity}' | curl -fsS -X POST https://api.doppler.com/v3/auth/oidc -H 'Content-Type: application/json' --data @- | jq -er .token)"
+          echo "::add-mask::${doppler_token}"
+          echo "DOPPLER_TOKEN=${doppler_token}" >> "${GITHUB_ENV}"
+  scaffold:
+    refreshPackageMetadata: true
