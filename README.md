@@ -833,7 +833,8 @@ the configured `vorpal.packageTools` artifacts are available to this build.
 `bun install` fetches from the public npm registry inside the build. The
 template configures no private registry and no credential. Vite builds in its
 default mode, `production`, unless `scripts.build` names a script that passes
-`--mode`. The CI artifact checks that the frontend builds; nothing deploys it.
+`--mode`. By default, CI checks that the frontend builds without deploying it;
+`workflow.deployments` opts into deployment jobs.
 
 The CI `check` job runs `secret-scan`, `doc-validate`, `check`, `vuln-scan`
 and, with `scripts.test`, `test`. The `build` job needs `check`, runs

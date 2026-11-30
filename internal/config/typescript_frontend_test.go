@@ -172,7 +172,11 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 	if frontend.Visibility != VisibilityPrivate || frontend.Runner() != "altf4llc" || frontend.NeedsWorkflowVorpalSetup() {
 		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / altf4llc / false", frontend.Visibility, frontend.Runner(), frontend.NeedsWorkflowVorpalSetup())
 	}
-	if frontend.Commands.Build == "" || frontend.Commands.Serve == "" || frontend.Commands.Preview == "" || frontend.Commands.YouTube == "" || frontend.Commands.GoCLI == "" {
+	if frontend.Commands.Build != "if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build" ||
+		frontend.Commands.Check != "node ./node_modules/.bin/astro check" ||
+		frontend.Commands.Serve != "node ./node_modules/.bin/astro dev" ||
+		frontend.Commands.Preview != "node ./node_modules/.bin/astro preview" ||
+		frontend.Commands.YouTube != "bun --bun scripts/youtube.cjs" || frontend.Commands.GoCLI == "" {
 		t.Errorf("blog local commands are incomplete: %+v", frontend.Commands)
 	}
 	if frontend.Commands.GoCLI != "go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion" {
@@ -181,7 +185,10 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 	if !slices.Equal(frontend.PackageTools(), []string{"nodejs:26.13.1"}) {
 		t.Errorf("blog package tools = %q, want nodejs:26.13.1", frontend.PackageTools())
 	}
-	for _, include := range []string{"src", "bun.lock", "package-lock.json", "astro.config.mjs"} {
+	if !slices.Contains(frontend.DevTools(), "nodejs:26.13.1") {
+		t.Errorf("blog development tools omit nodejs:26.13.1: %q", frontend.DevTools())
+	}
+	for _, include := range []string{"src", "bun.lock", "package-lock.json", "astro.config.mjs", "postcss.config.cjs"} {
 		if !slices.Contains(frontend.SourceIncludes(), include) {
 			t.Errorf("source includes omit %q", include)
 		}
@@ -228,14 +235,15 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 	cfg.Scripts.Build = ""
 	cfg.Scripts.Lint = ""
 	cfg.Scripts.Typecheck = ""
-	cfg.Commands.Build = "bun --bun ./node_modules/astro/astro.js check && bun --bun ./node_modules/astro/astro.js build"
-	cfg.Commands.Check = "bun --bun ./node_modules/astro/astro.js check"
-	cfg.Commands.Serve = "bun --bun ./node_modules/astro/astro.js dev"
-	cfg.Commands.Preview = "bun --bun ./node_modules/astro/astro.js preview"
+	cfg.Commands.Build = "if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build"
+	cfg.Commands.Check = "node ./node_modules/.bin/astro check"
+	cfg.Commands.Serve = "node ./node_modules/.bin/astro dev"
+	cfg.Commands.Preview = "node ./node_modules/.bin/astro preview"
 	cfg.Commands.YouTube = "bun --bun scripts/youtube.cjs"
 	cfg.Commands.GoCLI = "go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion"
-	cfg.Vorpal.Tools = []string{"go:1.27.4"}
-	cfg.Vorpal.Includes = []string{"package-lock.json", "bun.lock", "package.json", "astro.config.mjs", "public", "src", "tailwind.config.cjs", "tsconfig.json"}
+	cfg.Vorpal.Tools = []string{"go:1.27.4", "nodejs:26.13.1"}
+	cfg.Vorpal.PackageTools = []string{"nodejs:26.13.1"}
+	cfg.Vorpal.Includes = []string{"package-lock.json", "bun.lock", "package.json", "astro.config.mjs", "postcss.config.cjs", "public", "src", "tailwind.config.cjs", "tsconfig.json"}
 	cfg.Workflow = TypeScriptFrontendWorkflow{
 		Tags:                    []string{"*"},
 		BuildOnForkPullRequests: true,
@@ -275,7 +283,7 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 			t.Errorf("workflow does not contain %q", want)
 		}
 	}
-	for _, want := range []string{"bun --bun ./node_modules/astro/astro.js check", "serve: install", "preview: build", "export-site: build", "update-youtube-json: install", "build-notion-cli:"} {
+	for _, want := range []string{"node ./node_modules/.bin/astro check", "serve: install", "preview: build", "export-site: build", "update-youtube-json: install", "build-notion-cli:"} {
 		if !strings.Contains(string(justfile), want) {
 			t.Errorf("justfile does not contain %q", want)
 		}

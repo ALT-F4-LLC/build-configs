@@ -239,15 +239,15 @@ entrypoint = "src/vorpal.ts"
 # build runs the package.json build script natively into dist/. CI
 # runs `package` instead.
 build: install
-    bun --bun ./node_modules/astro/astro.js check && bun --bun ./node_modules/astro/astro.js build
+    if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build
 
 check: install
-    bun --bun ./node_modules/astro/astro.js check
+    node ./node_modules/.bin/astro check
 
 serve: install
-    bun --bun ./node_modules/astro/astro.js dev
+    node ./node_modules/.bin/astro dev
 preview: build
-    bun --bun ./node_modules/astro/astro.js preview
+    node ./node_modules/.bin/astro preview
 export-site: build
     @true
 update-youtube-json: install
@@ -300,6 +300,7 @@ const tools: string[] = [
   "just:1.45.0",
   "rumdl:0.3.2",
   "go:1.27.4",
+  "nodejs:26.13.1",
 ];
 const packageTools: string[] = [
   "nodejs:26.13.1",
@@ -320,6 +321,7 @@ const sourceIncludes: string[] = [
   "bun.lock",
   "package-lock.json",
   "package.json",
+  "postcss.config.cjs",
   "public",
   "src",
   "tailwind.config.cjs",
@@ -332,7 +334,7 @@ const buildScript = [
   "set -euo pipefail",
   "pushd \"./source/altf4-blog\"",
   "bun install --frozen-lockfile",
-  "bun --bun ./node_modules/astro/astro.js check \u0026\u0026 bun --bun ./node_modules/astro/astro.js build",
+  "if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build",
   "test -d \"dist\"",
   "mkdir -p \"$VORPAL_OUTPUT\"",
   "cp -R \"dist/.\" \"$VORPAL_OUTPUT/\"",
