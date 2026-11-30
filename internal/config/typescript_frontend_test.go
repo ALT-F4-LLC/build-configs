@@ -220,6 +220,23 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 		t.Fatal("rendering the blog example twice changed generated output")
 	}
 	terraformModuleCompareGolden(t, golden, first)
+	renovate, err := os.ReadFile(".github/renovate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var renovateConfig struct {
+		LockFileMaintenance struct {
+			Enabled bool     `yaml:"enabled"`
+			Extends []string `yaml:"extends"`
+		} `yaml:"lockFileMaintenance"`
+	}
+	if err := json.Unmarshal(renovate, &renovateConfig); err != nil {
+		t.Fatalf("generated Renovate config is invalid JSON: %v", err)
+	}
+	if !renovateConfig.LockFileMaintenance.Enabled ||
+		!slices.Contains(renovateConfig.LockFileMaintenance.Extends, "schedule:weekly") {
+		t.Errorf("generated Renovate config omits weekly lock maintenance: %+v", renovateConfig)
+	}
 	workflow, err := os.ReadFile(".github/workflows/ci.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +289,7 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 	}
 	for _, want := range []string{
 		"branches: [main]", "tags:", "      - \"*\"", "!cancelled()", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc",
-		"name: \"astro-dist\"", "path: \"dist/\"", "rm -rf dist && just export-site",
+		"name: \"astro-dist\"", "path: \"dist/\"", "- run: just export-site",
 		"actions/upload-artifact@v7", "actions/download-artifact@v8", "aws-actions/configure-aws-credentials@v6",
 		"- run: just build-notion-cli",
 		"github.event_name == 'push'", "github.ref == 'refs/heads/main'", "startsWith(github.ref, 'refs/tags/')",
@@ -283,7 +300,13 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 			t.Errorf("workflow does not contain %q", want)
 		}
 	}
-	for _, want := range []string{"node ./node_modules/.bin/astro check", "serve: install", "preview: build", "export-site: build", "update-youtube-json: install", "build-notion-cli:"} {
+	if strings.Contains(string(workflow), "just package \"astro-blog\"") || strings.Contains(string(workflow), "rm -rf dist && just export-site") {
+		t.Error("artifact workflow packages separately from the output it uploads")
+	}
+	for _, want := range []string{
+		"node ./node_modules/.bin/astro check", "serve: install", "preview: build", "export-site:",
+		"vorpal build --path 'astro-blog'", "cp -R \"$artifact/.\" 'dist/'", "update-youtube-json: install", "build-notion-cli:",
+	} {
 		if !strings.Contains(string(justfile), want) {
 			t.Errorf("justfile does not contain %q", want)
 		}
@@ -814,8 +837,8 @@ func TestTypeScriptFrontendWorkflowHardening(t *testing.T) {
 }
 
 // The check job runs the scans, `just check` and `vuln-scan` in that order,
-// with `test` last only when scripts.test is set; build packages the
-// frontend with Vorpal after generate.
+// with `test` last only when scripts.test is set; build uses Vorpal after
+// generate, copying the package when an artifact upload is configured.
 func TestTypeScriptFrontendWorkflowSteps(t *testing.T) {
 	typeScriptFrontendRender(t, typeScriptFrontendPortalConfig())
 	wf := scanJobsWorkflow{}

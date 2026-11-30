@@ -746,8 +746,9 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   recipe; lock maintenance remains repository-specific.
 - `workflow.tags`, `workflow.artifactName` and `workflow.deployments` opt in to
   tag builds, a GitHub Actions artifact handoff, and S3/CloudFront deployment.
-  With `workflow.artifactName` set, CI builds a fresh output directory through
-  the generated `export-site` recipe before uploading it.
+  With `workflow.artifactName` set, CI copies the Vorpal package output into a
+  fresh directory through the generated `export-site` recipe before uploading
+  it.
   Each deployment uses a nested `deploy` block for the shared `DeployConfig`
   ref condition, GitHub environment, OIDC role and region, plus a URL, S3
   bucket and CloudFront distribution ID. Deploy jobs are push-only regardless
@@ -817,6 +818,9 @@ The `justfile` recipes:
 - `build` runs `scripts.build` natively into `output`. CI never runs it.
 - `package [name]` runs `vorpal build --path <name>`, defaulting to the
   frontend artifact.
+- `export-site`, when `workflow.artifactName` is set, copies the Vorpal package
+  output into a fresh `output` directory for upload. It does not rebuild the
+  site natively.
 - `test` runs `scripts.test`, and `vuln-scan` runs `bun audit` with the
   `audit` flags. `doc-validate` and `secret-scan` match the Go templates'.
 
@@ -837,8 +841,9 @@ default mode, `production`, unless `scripts.build` names a script that passes
 `workflow.deployments` opts into deployment jobs.
 
 The CI `check` job runs `secret-scan`, `doc-validate`, `check`, `vuln-scan`
-and, with `scripts.test`, `test`. The `build` job needs `check`, runs
-`generate`, then `just package <name>`. Both jobs carry the fork guard and
+and, with `scripts.test`, `test`. The `build` job needs `check` and runs
+`generate`, then `just export-site` when `workflow.artifactName` is set, or
+`just package <name>` otherwise. Both jobs carry the fork guard and
 `permissions: contents: read` only. On the altf4llc runner no job requests an
 OIDC token, reads a secret, or deploys; a `public` render adds
 `id-token: write` for the Vorpal registry role.

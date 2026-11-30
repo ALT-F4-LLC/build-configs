@@ -131,8 +131,7 @@ entrypoint = "src/vorpal.ts"
 # Do not edit it by hand. Listing a path in .bcignore opts that file
 # out of generation.
 
-# build runs the package.json build script natively into dist/. CI
-# runs `package` instead.
+# build runs the package.json build script natively into dist/.
 build: install
     bun --bun run build
 

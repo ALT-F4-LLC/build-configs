@@ -120,9 +120,7 @@ jobs:
         shell: bash .github/vorpal-shell.sh {0}
       - run: just build-notion-cli
         shell: bash .github/vorpal-shell.sh {0}
-      - run: just package "altf4-blog"
-        shell: bash .github/vorpal-shell.sh {0}
-      - run: rm -rf dist && just export-site
+      - run: just export-site
         shell: bash .github/vorpal-shell.sh {0}
       - uses: actions/upload-artifact@v7
         with:
@@ -236,8 +234,7 @@ entrypoint = "src/vorpal.ts"
 # Do not edit it by hand. Listing a path in .bcignore opts that file
 # out of generation.
 
-# build runs the package.json build script natively into dist/. CI
-# runs `package` instead.
+# build runs the package.json build script natively into dist/.
 build: install
     if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build
 
@@ -248,8 +245,13 @@ serve: install
     node ./node_modules/.bin/astro dev
 preview: build
     node ./node_modules/.bin/astro preview
-export-site: build
-    @true
+export-site:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    artifact="$(vorpal build --path 'altf4-blog')"
+    rm -rf 'dist'
+    mkdir -p 'dist'
+    cp -R "$artifact/." 'dist/'
 update-youtube-json: install
     bun --bun scripts/youtube.cjs
 build-notion-cli:

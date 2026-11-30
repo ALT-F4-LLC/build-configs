@@ -83,10 +83,8 @@ jobs:
       - run: just build-notion-cli
         shell: bash .github/vorpal-shell.sh {0}
 {{- end }}
-      - run: just package "{{ .Name }}"
-        shell: bash .github/vorpal-shell.sh {0}
 {{- if .Workflow.ArtifactName }}
-      - run: rm -rf {{ .Output }} && just export-site
+      - run: just export-site
         shell: bash .github/vorpal-shell.sh {0}
       - uses: actions/upload-artifact@v7
         with:
@@ -94,6 +92,9 @@ jobs:
           path: {{ .YAMLQuote (printf "%s/" .Output) }}
           if-no-files-found: error
           include-hidden-files: true
+{{- else }}
+      - run: just package "{{ .Name }}"
+        shell: bash .github/vorpal-shell.sh {0}
 {{- end }}
 {{- range .Workflow.Deployments }}
 
