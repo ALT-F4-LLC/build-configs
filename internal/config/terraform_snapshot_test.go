@@ -106,6 +106,21 @@ func TestTerraformEntraExampleSnapshot(t *testing.T) {
 	if err := tf.Render(); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
+	var workflow struct {
+		Jobs map[string]terraformPlanJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(terraformVorpalReadFile(t, terraformCIWorkflowPath)), &workflow); err != nil {
+		t.Fatalf("parse Entra example workflow: %v", err)
+	}
+	_, upload := terraformPlanFindStep(workflow.Jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == "tf-plan"
+	})
+	if upload.If != "github.ref == 'refs/heads/main'" {
+		t.Errorf("Entra plan artifact if = %q, want main-only expression", upload.If)
+	}
+	if upload.With["retention-days"] != "1" {
+		t.Errorf("Entra plan artifact retention-days = %q, want 1", upload.With["retention-days"])
+	}
 	terraformModuleCompareGolden(t, golden, terraformModuleSnapshot(t, root))
 }
 

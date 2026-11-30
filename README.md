@@ -308,6 +308,14 @@ package-metadata refresh options together.
 - `plan.steps` and `apply.steps` add named `run` steps after checkout and the
   AWS identity check, before Terraform initialization. Each step uses the
   Vorpal shell and may set its own `env`.
+- `planArtifact.if` adds a GitHub Actions condition to the plan artifact upload,
+  such as `github.ref == 'refs/heads/main'`. `planArtifact.retentionDays` sets the
+  `actions/upload-artifact` retention period; it must be 1–90 days and is subject
+  to the repository's retention policy. Both options are omitted by default,
+  leaving the upload unconditional and using the repository retention setting.
+  The plan artifact can contain state and variable values, so restrict access
+  and retention accordingly. See
+  [upload-artifact retention](https://github.com/actions/upload-artifact#retention-period).
 - `serializePlans: true` puts every plan in `tf-lock` and keeps Terraform's
   state lock enabled. The default remains one lock-free plan per pull request.
 

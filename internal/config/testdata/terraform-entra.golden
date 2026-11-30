@@ -213,11 +213,13 @@ jobs:
             await github.rest.issues.createComment({ owner, repo, issue_number, body });
           }
     - uses: actions/upload-artifact@v7
+      if: "github.ref == 'refs/heads/main'"
       with:
         name: tf-plan
         path: |
           terraform.tfplan
           .terraform.lock.hcl
+        retention-days: 1
         include-hidden-files: true
 
   apply:

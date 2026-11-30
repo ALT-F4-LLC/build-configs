@@ -13,20 +13,46 @@ const TerraformName = "terraform"
 
 // GitHubConfig holds Terraform workflow options. RunsOn overrides the runner
 // the repository's visibility picks; Plan and Apply add job-specific settings,
-// and SerializePlans places every plan in the shared tf-lock group.
+// PlanArtifact configures the plan upload, and SerializePlans places every plan
+// in the shared tf-lock group.
 type GitHubConfig struct {
-	AppToken       bool              `json:"appToken,omitempty" yaml:"appToken,omitempty"`
-	Env            map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
-	Plan           GitHubJobConfig   `json:"plan,omitempty" yaml:"plan,omitempty"`
-	Apply          GitHubJobConfig   `json:"apply,omitempty" yaml:"apply,omitempty"`
-	RunsOn         string            `json:"runsOn,omitempty" yaml:"runsOn,omitempty"`
-	SerializePlans bool              `json:"serializePlans,omitempty" yaml:"serializePlans,omitempty"`
+	AppToken       bool                     `json:"appToken,omitempty" yaml:"appToken,omitempty"`
+	Env            map[string]string        `json:"env,omitempty" yaml:"env,omitempty"`
+	Plan           GitHubJobConfig          `json:"plan,omitempty" yaml:"plan,omitempty"`
+	Apply          GitHubJobConfig          `json:"apply,omitempty" yaml:"apply,omitempty"`
+	PlanArtifact   GitHubPlanArtifactConfig `json:"planArtifact,omitempty" yaml:"planArtifact,omitempty"`
+	RunsOn         string                   `json:"runsOn,omitempty" yaml:"runsOn,omitempty"`
+	SerializePlans bool                     `json:"serializePlans,omitempty" yaml:"serializePlans,omitempty"`
 }
 
 // GitHubJobConfig adds environment variables and run steps to a Terraform job.
 type GitHubJobConfig struct {
 	Env   map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
 	Steps []GitHubRunStep   `json:"steps,omitempty" yaml:"steps,omitempty"`
+}
+
+// GitHubPlanArtifactConfig customizes the generated plan artifact upload.
+type GitHubPlanArtifactConfig struct {
+	If            string `json:"if,omitempty" yaml:"if,omitempty"`
+	RetentionDays *int   `json:"retentionDays,omitempty" yaml:"retentionDays,omitempty"`
+}
+
+func (c GitHubPlanArtifactConfig) HasRetentionDays() bool {
+	return c.RetentionDays != nil
+}
+
+func (c GitHubPlanArtifactConfig) RetentionDaysValue() int {
+	if c.RetentionDays == nil {
+		return 0
+	}
+	return *c.RetentionDays
+}
+
+func (c GitHubPlanArtifactConfig) Validate() error {
+	if c.RetentionDays != nil && (*c.RetentionDays < 1 || *c.RetentionDays > 90) {
+		return fmt.Errorf("github.planArtifact.retentionDays must be between 1 and 90; omit it to use repository retention settings")
+	}
+	return nil
 }
 
 // GitHubRunStep is a named command step added to a Terraform job.
@@ -229,6 +255,10 @@ func (c TerraformConfig) renderMap() templates.RenderMap {
 }
 
 func (c TerraformConfig) Render() error {
+	if err := c.GitHub.PlanArtifact.Validate(); err != nil {
+		return err
+	}
+
 	files, err := templates.RenderTemplates(c.renderMap(), c)
 	if err != nil {
 		return err
