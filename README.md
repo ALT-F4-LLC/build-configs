@@ -735,10 +735,10 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   `.`, `_` and `-`. With `scripts.test` unset, no `test` recipe or CI step
   renders. `commands.build` replaces the default build-script invocation;
   `commands.check` replaces the lint and typecheck invocations. These are
-  single-line shell commands; the package sandbox supplies Bun but not Node/npm.
-  Use Bun-compatible commands such as `bunx` (and `bun --bun` where needed).
-  `npx` requires Node/npm to be installed separately and is not supplied by
-  the sandbox.
+  single-line shell commands. The package sandbox supplies Bun by default;
+  `vorpal.packageTools` adds additional artifacts. Node/npm are not included by
+  default. Use Bun-compatible commands such as `bunx` (and `bun --bun` where
+  needed); `npx` requires Node/npm.
 - `commands.serve`, `commands.preview`, `commands.youtube` and `commands.goCli`
   add local `serve`, `preview`, `update-youtube-json` and `build-notion-cli`
   recipes. `preview` depends on `build`; the Go CLI is a separate build and is
@@ -790,7 +790,9 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
 - `audit.level` (`low`, `moderate`, `high` or `critical`) passes
   `--audit-level`, and `audit.production: true` passes `--production`, to
   `bun audit`. Unset, any advisory in any locked package fails `vuln-scan`.
-- `vorpal.tools` and `vorpal.excludeTools` work as in the other templates.
+- `vorpal.tools` and `vorpal.excludeTools` manage the development environment.
+  `vorpal.packageTools` adds artifact aliases only to the frontend package
+  build sandbox; Bun remains included by default. These lists are independent.
   There is no `vorpal.extension`, and no `vorpal.script`, which the Vorpal
   CLI reads only for a Go config program.
 - `vorpal.includes` defaults to `bun.lock`, `bunfig.toml`, `index.html`,
@@ -818,20 +820,20 @@ The `justfile` recipes:
 - `test` runs `scripts.test`, and `vuln-scan` runs `bun audit` with the
   `audit` flags. `doc-validate` and `secret-scan` match the Go templates'.
 
-Every script runs through `bun --bun run`, so package binaries such as `tsc`
-and `vite` run under bun even where `node` is on `PATH`. Local runs then
-match the Linux Vorpal sandbox, which has no `node`. No frontend has been
-built in a Vorpal sandbox with this template yet. A script that calls `npm`
-or `node` itself, such as a `build` that chains `npm run build:tsc`, depends
-on bun substituting for them, which is untested.
+The justfile runs package scripts through `bun --bun run`, so package binaries
+such as `tsc` and `vite` run under bun even where `node` is on `PATH`. The
+package-build sandbox contains Bun by default. A command that invokes Node or
+npm directly needs a compatible artifact in `vorpal.packageTools`; otherwise,
+Node/npm are absent and Bun substitution for those commands is untested.
 
 The Vorpal artifact installs from `bun.lock` with `--frozen-lockfile`, runs
-`bun --bun run <scripts.build>`, fails when `output` is missing, and copies
-`output` into the artifact. `bun install` fetches from the public npm
-registry inside the build. The template configures no private registry and
-no credential. Vite builds in its default mode, `production`, unless
-`scripts.build` names a script that passes `--mode`. The CI artifact checks
-that the frontend builds; nothing deploys it.
+`bun --bun run <scripts.build>` by default (or `commands.build` when set),
+fails when `output` is missing, and copies `output` into the artifact. Bun and
+the configured `vorpal.packageTools` artifacts are available to this build.
+`bun install` fetches from the public npm registry inside the build. The
+template configures no private registry and no credential. Vite builds in its
+default mode, `production`, unless `scripts.build` names a script that passes
+`--mode`. The CI artifact checks that the frontend builds; nothing deploys it.
 
 The CI `check` job runs `secret-scan`, `doc-validate`, `check`, `vuln-scan`
 and, with `scripts.test`, `test`. The `build` job needs `check`, runs

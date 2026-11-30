@@ -178,6 +178,9 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 	if frontend.Commands.GoCLI != "go -C notion build -o altf4-blog-notion ./cmd/altf4-blog-notion" {
 		t.Errorf("blog Go CLI command = %q", frontend.Commands.GoCLI)
 	}
+	if !slices.Equal(frontend.PackageTools(), []string{"nodejs:26.13.1"}) {
+		t.Errorf("blog package tools = %q, want nodejs:26.13.1", frontend.PackageTools())
+	}
 	for _, include := range []string{"src", "bun.lock", "package-lock.json", "astro.config.mjs"} {
 		if !slices.Contains(frontend.SourceIncludes(), include) {
 			t.Errorf("source includes omit %q", include)
@@ -499,6 +502,32 @@ func TestTypeScriptFrontendVorpalProgramBuildsFrontend(t *testing.T) {
 			t.Errorf("%s contains %q", typeScriptFrontendVorpalProgram, absent)
 		}
 	}
+	if strings.Contains(src, "packageTools") {
+		t.Error("default frontend package unexpectedly declares package tools")
+	}
+}
+
+func TestTypeScriptFrontendPackageToolsAreBuildOnly(t *testing.T) {
+	cfg := NewTypeScriptFrontendConfig(Config{Name: "demo", Template: TypeScriptFrontendName})
+	cfg.Vorpal.PackageTools = []string{"nodejs:26.13.1"}
+	typeScriptFrontendRender(t, cfg)
+	src := goLambdaReadFile(t, typeScriptFrontendVorpalProgram)
+
+	if got := typeScriptFrontendArray(t, src, "packageTools"); !slices.Equal(got, cfg.PackageTools()) {
+		t.Errorf("packageTools = %q, want %q", got, cfg.PackageTools())
+	}
+	if slices.Contains(typeScriptFrontendArray(t, src, "tools"), "nodejs:26.13.1") {
+		t.Error("package-only NodeJS tool leaked into the development environment")
+	}
+	for _, want := range []string{
+		"const packageToolDigests: string[] = [bun];",
+		"packageToolDigests.push(await context.fetchArtifactAlias(alias));",
+		"await shell(context, packageToolDigests, [], buildScript, [])",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("%s does not contain %q", typeScriptFrontendVorpalProgram, want)
+		}
+	}
 }
 
 // Vorpal.toml names the TypeScript program and builds it from the lockfile,
@@ -538,6 +567,7 @@ func TestTypeScriptFrontendVorpalProgramQuotesValues(t *testing.T) {
 		},
 		"odd values": func(c *TypeScriptFrontendConfig) {
 			c.Vorpal.Tools = []string{`a"b:1`, `c\d:2`, "e`${f}`:3"}
+			c.Vorpal.PackageTools = []string{`p"q:1`, `r\s:2`}
 			c.Vorpal.Includes = []string{`src/"x"`, `back\slash`}
 		},
 	} {
@@ -551,6 +581,11 @@ func TestTypeScriptFrontendVorpalProgramQuotesValues(t *testing.T) {
 			}
 			if got := typeScriptFrontendArray(t, src, "sourceIncludes"); !slices.Equal(got, cfg.SourceIncludes()) {
 				t.Errorf("sourceIncludes = %q, want %q", got, cfg.SourceIncludes())
+			}
+			if len(cfg.PackageTools()) > 0 {
+				if got := typeScriptFrontendArray(t, src, "packageTools"); !slices.Equal(got, cfg.PackageTools()) {
+					t.Errorf("packageTools = %q, want %q", got, cfg.PackageTools())
+				}
 			}
 			if strings.Contains(src, "<no value>") {
 				t.Errorf("%s has an unrendered value:\n%s", typeScriptFrontendVorpalProgram, src)

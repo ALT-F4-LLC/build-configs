@@ -141,6 +141,9 @@ type TypeScriptFrontendVorpalConfig struct {
 	// Tools are Vorpal artifact aliases added to the default development
 	// environment tools.
 	Tools []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	// PackageTools are additional artifact aliases included in the frontend
+	// package build sandbox. Bun is included by default.
+	PackageTools []string `json:"packageTools,omitempty" yaml:"packageTools,omitempty"`
 	// ExcludeTools removes default tools by name (`jq`) or full alias
 	// (`jq:1.8.1`).
 	ExcludeTools []string `json:"excludeTools,omitempty" yaml:"excludeTools,omitempty"`
@@ -243,6 +246,12 @@ func NewTypeScriptFrontendConfig(c Config) TypeScriptFrontendConfig {
 // fetches: the defaults plus Tools, minus ExcludeTools.
 func (c TypeScriptFrontendConfig) DevTools() []string {
 	return resolveTools(typeScriptFrontendDefaultTools, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
+}
+
+// PackageTools returns additional Vorpal artifact aliases for the frontend
+// package build sandbox. Bun remains included independently.
+func (c TypeScriptFrontendConfig) PackageTools() []string {
+	return c.Vorpal.PackageTools
 }
 
 // HasDevTool reports whether the development environment carries the named

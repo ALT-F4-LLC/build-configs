@@ -221,9 +221,8 @@ const sourceIncludes: string[] = [
   "vite.config.ts",
 ];
 
-// buildScript installs the locked dependencies, runs the package.json build
-// script under the bun runtime, since the sandbox has no node, and copies its
-// output directory into the artifact.
+// buildScript installs the locked dependencies, runs the configured build
+// command and copies its output directory into the artifact.
 const buildScript = [
   "set -euo pipefail",
   "pushd \"./source/example\"",

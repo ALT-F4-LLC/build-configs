@@ -301,6 +301,9 @@ const tools: string[] = [
   "rumdl:0.3.2",
   "go:1.27.4",
 ];
+const packageTools: string[] = [
+  "nodejs:26.13.1",
+];
 
 // sourceExcludes and sourceIncludes bound the frontend source: only the
 // listed paths, since Vorpal ignores .gitignore and uploads the source to the
@@ -323,9 +326,8 @@ const sourceIncludes: string[] = [
   "tsconfig.json",
 ];
 
-// buildScript installs the locked dependencies, runs the package.json build
-// script under the bun runtime, since the sandbox has no node, and copies its
-// output directory into the artifact.
+// buildScript installs the locked dependencies, runs the configured build
+// command and copies its output directory into the artifact.
 const buildScript = [
   "set -euo pipefail",
   "pushd \"./source/altf4-blog\"",
@@ -389,7 +391,11 @@ async function main(): Promise<void> {
     .build(context);
 
   const bun = await buildBun(context);
-  const step = await shell(context, [bun], [], buildScript, []);
+  const packageToolDigests: string[] = [bun];
+  for (const alias of packageTools) {
+    packageToolDigests.push(await context.fetchArtifactAlias(alias));
+  }
+  const step = await shell(context, packageToolDigests, [], buildScript, []);
   const source = new ArtifactSource(frontend, ".")
     .withExcludes(sourceExcludes)
     .withIncludes(sourceIncludes)

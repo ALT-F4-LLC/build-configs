@@ -26,6 +26,14 @@ const tools: string[] = [
 {{- end }}
 ];
 
+{{- if .PackageTools }}
+const packageTools: string[] = [
+{{- range .PackageTools }}
+  {{ $.JSString . }},
+{{- end }}
+];
+{{- end }}
+
 // sourceExcludes and sourceIncludes bound the frontend source: only the
 // listed paths, since Vorpal ignores .gitignore and uploads the source to the
 // registry, and never the build output, node_modules or this program, so a
@@ -42,9 +50,8 @@ const sourceIncludes: string[] = [
 {{- end }}
 ];
 
-// buildScript installs the locked dependencies, runs the package.json build
-// script under the bun runtime, since the sandbox has no node, and copies its
-// output directory into the artifact.
+// buildScript installs the locked dependencies, runs the configured build
+// command and copies its output directory into the artifact.
 const buildScript = [
   "set -euo pipefail",
   {{ .JSString (printf "pushd \"./source/%s\"" .Name) }},
@@ -108,7 +115,15 @@ async function main(): Promise<void> {
     .build(context);
 
   const bun = await buildBun(context);
+{{- if .PackageTools }}
+  const packageToolDigests: string[] = [bun];
+  for (const alias of packageTools) {
+    packageToolDigests.push(await context.fetchArtifactAlias(alias));
+  }
+  const step = await shell(context, packageToolDigests, [], buildScript, []);
+{{- else }}
   const step = await shell(context, [bun], [], buildScript, []);
+{{- end }}
   const source = new ArtifactSource(frontend, ".")
     .withExcludes(sourceExcludes)
     .withIncludes(sourceIncludes)
