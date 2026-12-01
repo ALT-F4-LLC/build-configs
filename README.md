@@ -302,6 +302,7 @@ parameters:
 
   Here `build` runs on ARM64 while other jobs use `altf4llc`. Keys under
   `github.jobs` are the rendered workflow job IDs, such as `deploy-prod`.
+
 - Any other visibility value is an error, and so is `visibility` under
   `parameters`. The `terraform` template also rejects `public`, because its
   plan artifact holds cleartext variable and state values.
