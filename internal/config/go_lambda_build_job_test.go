@@ -9,6 +9,7 @@ import (
 )
 
 type goLambdaBuildJobStep struct {
+	Name string            `yaml:"name"`
 	ID   string            `yaml:"id"`
 	If   string            `yaml:"if"`
 	Run  string            `yaml:"run"`
@@ -109,6 +110,70 @@ func TestGoLambdaBuildJobPackagesEverythingInOneJob(t *testing.T) {
 	}
 	if !slices.Equal(deploySteps, wantDeploy) {
 		t.Errorf("deploy-prod steps =\n  %q\nwant\n  %q", deploySteps, wantDeploy)
+	}
+}
+
+func TestGoLambdaBuildInstallsZipOnlyForInClusterLambdaRunners(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		visibility string
+		parameters map[string]any
+		wantZip    bool
+	}{
+		{name: "private default", wantZip: true},
+		{
+			name: "arm64 job override",
+			parameters: map[string]any{
+				"github": map[string]any{"jobs": map[string]any{"build": map[string]any{"runsOn": PrivateKubernetesARM64Runner}}},
+			},
+			wantZip: true,
+		},
+		{
+			name: "legacy runner override",
+			parameters: map[string]any{
+				"github": map[string]any{"runsOn": PrivateRunner},
+			},
+		},
+		{name: "public runner", visibility: VisibilityPublic},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			config := Config{
+				Name:       "example",
+				Template:   GoLambdaName,
+				Visibility: tc.visibility,
+				Parameters: tc.parameters,
+			}
+			templater, err := config.GetTemplater()
+			if err != nil {
+				t.Fatalf("GetTemplater: %v", err)
+			}
+			cfg, ok := templater.(GoLambdaConfig)
+			if !ok {
+				t.Fatalf("GetTemplater returned %T, want GoLambdaConfig", templater)
+			}
+			cfg.Lambdas = []string{"api"}
+			if err := cfg.Render(); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			var wf goLambdaBuildJobWorkflow
+			if err := yaml.Unmarshal([]byte(goLambdaReadFile(t, goLambdaWorkflowPath)), &wf); err != nil {
+				t.Fatalf("workflow does not parse: %v", err)
+			}
+			steps := wf.Jobs["build"].Steps
+			zipIndex := slices.IndexFunc(steps, func(step goLambdaBuildJobStep) bool {
+				return strings.Contains(step.Run, "apt-get install -y zip")
+			})
+			packageIndex := slices.IndexFunc(steps, func(step goLambdaBuildJobStep) bool {
+				return strings.HasPrefix(step.Run, "just package ")
+			})
+			if (zipIndex >= 0) != tc.wantZip {
+				t.Errorf("zip install index = %d, wantZip = %v", zipIndex, tc.wantZip)
+			}
+			if tc.wantZip && (packageIndex < 0 || zipIndex >= packageIndex) {
+				t.Errorf("zip install index %d must precede package index %d", zipIndex, packageIndex)
+			}
+		})
 	}
 }
 

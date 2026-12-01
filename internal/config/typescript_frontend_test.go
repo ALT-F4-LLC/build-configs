@@ -169,8 +169,8 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 	if !ok {
 		t.Fatalf("templater is %T, want TypeScriptFrontendConfig", tpl)
 	}
-	if frontend.Visibility != VisibilityPrivate || frontend.Runner() != "altf4llc" || frontend.NeedsWorkflowVorpalSetup() {
-		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / altf4llc / false", frontend.Visibility, frontend.Runner(), frontend.NeedsWorkflowVorpalSetup())
+	if frontend.Visibility != VisibilityPrivate || frontend.Runner() != PrivateKubernetesRunner || !frontend.NeedsWorkflowVorpalSetup() {
+		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / %s / true", frontend.Visibility, frontend.Runner(), frontend.NeedsWorkflowVorpalSetup(), PrivateKubernetesRunner)
 	}
 	if frontend.Commands.Build != "if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build" ||
 		frontend.Commands.Check != "node ./node_modules/.bin/astro check" ||
@@ -841,8 +841,8 @@ func TestTypeScriptFrontendWorkflowHardening(t *testing.T) {
 				if len(job.Permissions) != 1 || job.Permissions["contents"] != "read" {
 					t.Errorf("job %s permissions = %v, want contents: read only", name, job.Permissions)
 				}
-				if job.RunsOn != "altf4llc" {
-					t.Errorf("job %s runs-on = %q, want altf4llc", name, job.RunsOn)
+				if job.RunsOn != PrivateKubernetesRunner {
+					t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, PrivateKubernetesRunner)
 				}
 				if job.Environment != nil {
 					t.Errorf("job %s runs in environment %v", name, job.Environment)
@@ -872,7 +872,7 @@ func TestTypeScriptFrontendWorkflowSteps(t *testing.T) {
 	}
 	var build []string
 	for _, s := range wf.Jobs["build"].Steps {
-		if s.Run != "" {
+		if s.Run != "" && s.Name != "Install GitHub CLI" {
 			build = append(build, s.Run)
 		}
 	}
@@ -894,7 +894,7 @@ func TestTypeScriptFrontendWorkflowSteps(t *testing.T) {
 	}
 	build = nil
 	for _, s := range wf.Jobs["build"].Steps {
-		if s.Run != "" {
+		if s.Run != "" && s.Name != "Install GitHub CLI" {
 			build = append(build, s.Run)
 		}
 	}

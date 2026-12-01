@@ -16,13 +16,13 @@ jobs:
     if: {{ .ForkGuardedIf "" }}
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "check" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "check" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsVorpalSetupForJob "check" }}
+{{ .VorpalSetupStepForJob "check" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
       {{- if .HasDevTool "gitleaks" }}
@@ -74,13 +74,13 @@ jobs:
       - check
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "build" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "build" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsVorpalSetupForJob "build" }}
+{{ .VorpalSetupStepForJob "build" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
       {{- if .Generate }}
@@ -129,6 +129,7 @@ jobs:
 
   push:
     if: {{ .PushJobIf }}
+{{- if eq (.RunnerForJob "push") "altf4llc" }}
     # One push per ref at a time, so two pushes to main never load, tag and
     # push their images through the runner's Docker daemon together; queue: max
     # keeps every pending push, so no main commit goes without an image.
@@ -136,6 +137,7 @@ jobs:
       group: push-${{"{{"}} github.ref {{"}}"}}
       cancel-in-progress: false
       queue: max
+{{- end }}
     {{- if .Image.GithubEnvironment }}
     environment: "{{ .Image.GithubEnvironment }}"
     {{- end }}
@@ -146,10 +148,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "push" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsVorpalSetupForJob "push" }}
+{{ .VorpalSetupStepForJob "push" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

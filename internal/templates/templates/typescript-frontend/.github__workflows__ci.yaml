@@ -19,13 +19,13 @@ jobs:
     if: {{ if .Workflow.BuildOnForkPullRequests }}{{ .YAMLQuote .CheckJobIf }}{{ else }}{{ .CheckJobIf }}{{ end }}
     permissions:
       contents: read
-{{- if .NeedsWorkflowVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "check" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "check" }}
     steps:
-{{- if .NeedsWorkflowVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsWorkflowVorpalSetupForJob "check" }}
+{{ .VorpalSetupStepForJob "check" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
       {{- if .HasDevTool "gitleaks" }}
@@ -53,13 +53,13 @@ jobs:
       - check
     permissions:
       contents: read
-{{- if .NeedsWorkflowVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "build" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "build" }}
     steps:
-{{- if .NeedsWorkflowVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsWorkflowVorpalSetupForJob "build" }}
+{{ .VorpalSetupStepForJob "build" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
 {{- if .Workflow.YouTubeRefreshCommand }}
@@ -104,7 +104,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: {{ $.Runner }}
+    runs-on: {{ $.RunnerForJob (printf "deploy-%s" .Name) }}
     environment:
       name: {{ $.YAMLQuote .Deploy.GithubEnvironment }}
       url: {{ $.YAMLQuote .URL }}
@@ -113,7 +113,10 @@ jobs:
       group: {{ $.YAMLQuote (printf "deploy-%s" .Name) }}
       cancel-in-progress: false
       queue: max
-    steps:{{ if $.NeedsMainHeadCheck . }}
+    steps:
+{{- if $.NeedsAWSCLIInstallForJob (printf "deploy-%s" .Name) }}
+{{ $.AWSCLIInstallStep 6 }}
+{{- end }}{{ if $.NeedsMainHeadCheck . }}
       - uses: actions/checkout@v7
         id: main-head
         with:

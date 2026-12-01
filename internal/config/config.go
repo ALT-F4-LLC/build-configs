@@ -16,6 +16,16 @@ type Config struct {
 	Template   string                 `json:"template" yaml:"template"`
 	Visibility string                 `json:"visibility,omitempty" yaml:"visibility,omitempty"`
 	Parameters map[string]interface{} `json:"parameters" yaml:"parameters"`
+	GitHub     GitHubRunnerConfig     `json:"github,omitempty" yaml:"github,omitempty"`
+}
+
+type GitHubRunnerConfig struct {
+	RunsOn string                           `json:"runsOn,omitempty" yaml:"runsOn,omitempty"`
+	Jobs   map[string]GitHubJobRunnerConfig `json:"jobs,omitempty" yaml:"jobs,omitempty"`
+}
+
+type GitHubJobRunnerConfig struct {
+	RunsOn string `json:"runsOn,omitempty" yaml:"runsOn,omitempty"`
 }
 
 // Repository visibility values for the top-level visibility key. An unset key
@@ -26,45 +36,109 @@ const (
 )
 
 const (
-	// PrivateRunner is the runner group private repositories run on. It carries
-	// Vorpal already.
+	// PrivateRunner is the legacy runner group. It carries Vorpal already.
 	PrivateRunner = "altf4llc"
+	// PrivateKubernetesRunner is the default amd64 runner for private repositories.
+	PrivateKubernetesRunner = "altf4llc-k8s"
+	// PrivateKubernetesARM64Runner is the ARM64 runner for private repositories.
+	PrivateKubernetesARM64Runner = "altf4llc-k8s-arm64"
 	// PublicRunner is the GitHub-hosted runner public repositories run on.
 	PublicRunner = "ubuntu-latest"
 	// setupVorpalAction installs and starts Vorpal on a runner that lacks it.
-	setupVorpalAction = "ALT-F4-LLC/setup-vorpal-action@0.2.1"
+	setupVorpalAction = "ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920"
 	// hostedVorpalVersion is the Vorpal release the setup action installs. The
 	// templates are written and tested against it.
-	hostedVorpalVersion = "0.6.0"
+	hostedVorpalVersion  = "0.6.0"
+	githubCLIVersion     = "2.106.0"
+	githubCLISHA256X64   = "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
+	githubCLISHA256ARM64 = "5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67"
+	awsCLIVersion        = "2.33.1"
+	awsCLISHA256X64      = "1a627f61e0607bf0cfc92f8ddddf0739cc0fd861359c3a10b33bd17d8c43e259"
+	awsCLISHA256ARM64    = "cb5cdae9495b0a994efc96b1fa6fb7e1919c6689f426bfd44bfdb04c7d0d4c67"
 	// hostedVorpalRegistryBucket is the S3 registry that serves the tool
 	// aliases the development environment fetches. The local registry a
-	// fresh runner starts has none, so every ALT-F4-LLC workflow on a hosted
-	// runner selects this bucket.
+	// fresh runner starts has none, so every runner that bootstraps Vorpal
+	// selects this bucket.
 	hostedVorpalRegistryBucket = "altf4llc-vorpal-registry"
 	// configureAWSAction trades the job's GitHub OIDC token for the
 	// short-lived AWS credentials the S3 registry needs, so no AWS key is
 	// stored in the repository.
 	configureAWSAction = "aws-actions/configure-aws-credentials@v6"
-	// hostedVorpalRegion is the region of the S3 registry, which every
-	// ALT-F4-LLC role session uses.
+	// hostedVorpalRegion is the registry region used by OIDC role sessions and
+	// Pod Identity setup.
 	hostedVorpalRegion = "us-west-2"
 	// awsAccountID owns the registry bucket and the altf4llc-gha-* roles.
 	awsAccountID = "677459762413"
 )
 
-// Runner returns the CI runner the workflows use: the altf4llc runner group
-// for a private repository and a GitHub-hosted runner for a public one.
+// Runner returns the repository runner, applying the configured override
+// before the visibility default.
 func (c Config) Runner() string {
-	if c.Visibility == VisibilityPublic {
-		return PublicRunner
-	}
-	return PrivateRunner
+	return c.RunnerForJob("")
 }
 
-// NeedsVorpalSetup reports whether the workflows must install Vorpal in every
-// job, which every runner but the altf4llc group requires.
+func (c Config) RunnerForJob(job string) string {
+	jobRunner := c.GitHub.Jobs[job].RunsOn
+	return resolveRunner(c.Visibility, jobRunner, c.GitHub.RunsOn)
+}
+
+func resolveRunner(visibility, jobRunner, repoRunner string) string {
+	if jobRunner != "" {
+		return jobRunner
+	}
+	if repoRunner != "" {
+		return repoRunner
+	}
+	if visibility == VisibilityPublic {
+		return PublicRunner
+	}
+	return PrivateKubernetesRunner
+}
+
+// NeedsVorpalSetup reports whether the repository runner requires Vorpal setup.
 func (c Config) NeedsVorpalSetup() bool {
-	return c.Runner() != PrivateRunner
+	return c.NeedsVorpalSetupForJob("")
+}
+
+func (c Config) NeedsVorpalSetupForJob(job string) bool {
+	return c.RunnerForJob(job) != PrivateRunner
+}
+
+func (c Config) NeedsVorpalOIDCForJob(job string) bool {
+	runner := c.RunnerForJob(job)
+	return runner != PrivateRunner && !runnerUsesPodIdentity(runner)
+}
+
+func (c Config) NeedsZipInstallForJob(job string) bool {
+	return runnerUsesPodIdentity(c.RunnerForJob(job))
+}
+
+func (c Config) NeedsAWSCLIInstallForJob(job string) bool {
+	return runnerUsesPodIdentity(c.RunnerForJob(job))
+}
+
+func (c Config) AWSCLIInstallStep(indent int) string {
+	pad := strings.Repeat(" ", indent)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s- name: Install AWS CLI\n%s  env:\n%s    AWS_CLI_VERSION: %s\n%s    AWS_CLI_SHA256_X64: %s\n%s    AWS_CLI_SHA256_ARM64: %s\n%s  run: |\n", pad, pad, pad, awsCLIVersion, pad, awsCLISHA256X64, pad, awsCLISHA256ARM64, pad)
+	for _, line := range []string{
+		"case \"$RUNNER_ARCH\" in",
+		"  X64) arch=x86_64; expected_sha256=\"$AWS_CLI_SHA256_X64\" ;;",
+		"  ARM64) arch=aarch64; expected_sha256=\"$AWS_CLI_SHA256_ARM64\" ;;",
+		"  *) echo \"::error::Unsupported runner architecture: $RUNNER_ARCH\"; exit 1 ;;",
+		"esac",
+		"archive=\"awscli-exe-linux-${arch}-${AWS_CLI_VERSION}.zip\"",
+		"curl --fail --location --silent --show-error \\",
+		"  \"https://awscli.amazonaws.com/${archive}\" \\",
+		"  --output \"$RUNNER_TEMP/$archive\"",
+		"printf '%s  %s\\n' \"$expected_sha256\" \"$RUNNER_TEMP/$archive\" | sha256sum --check -",
+		"unzip -q \"$RUNNER_TEMP/$archive\" -d \"$RUNNER_TEMP\"",
+		"sudo \"$RUNNER_TEMP/aws/install\" --install-dir /usr/local/aws-cli --bin-dir /usr/local/bin --update",
+		"aws --version",
+	} {
+		fmt.Fprintf(&b, "%s    %s\n", pad, line)
+	}
+	return b.String()
 }
 
 // VorpalRoleARN returns the IAM role a job on a hosted runner assumes through
@@ -75,31 +149,51 @@ func (c Config) VorpalRoleARN() string {
 }
 
 // VorpalSetupStep returns the workflow steps that install Vorpal, indented by
-// indent spaces. Templates call it inside an if on NeedsVorpalSetup, so a
-// render on the altf4llc runner stays unchanged. Every job that calls it needs
-// `id-token: write`, which the templates add under the same condition.
+// indent spaces.
 func (c Config) VorpalSetupStep(indent int) string {
-	return vorpalSetupStep(indent, c.VorpalRoleARN())
+	return c.VorpalSetupStepForJob("", indent)
 }
 
-// vorpalSetupStep assumes the registry role first. The credentials step
-// exports AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and
-// AWS_DEFAULT_REGION to the job, and the setup action passes them to the
-// Vorpal services it starts, so the setup step sets no env of its own. The
-// services hold the credentials for the job's lifetime, which the role
-// session (one hour unless the role says otherwise) caps.
-func vorpalSetupStep(indent int, roleARN string) string {
+func (c Config) VorpalSetupStepForJob(job string, indent int) string {
+	runner := c.RunnerForJob(job)
+	return vorpalSetupStep(indent, c.VorpalRoleARN(), runnerUsesPodIdentity(runner))
+}
+
+func runnerUsesPodIdentity(runner string) bool {
+	return runner == PrivateKubernetesRunner || runner == PrivateKubernetesARM64Runner
+}
+
+func vorpalSetupStep(indent int, roleARN string, podIdentity bool) string {
 	pad := strings.Repeat(" ", indent)
-	return pad + "- uses: " + configureAWSAction + "\n" +
-		pad + "  with:\n" +
-		pad + "    audience: sts.amazonaws.com\n" +
-		pad + "    aws-region: " + hostedVorpalRegion + "\n" +
-		pad + "    role-to-assume: " + roleARN + "\n" +
-		pad + "- uses: " + setupVorpalAction + "\n" +
-		pad + "  with:\n" +
-		pad + "    registry-backend: s3\n" +
-		pad + "    registry-backend-s3-bucket: " + hostedVorpalRegistryBucket + "\n" +
-		pad + "    version: " + hostedVorpalVersion
+	var b strings.Builder
+	if !podIdentity {
+		fmt.Fprintf(&b, "%s- uses: %s\n%s  with:\n%s    audience: sts.amazonaws.com\n%s    aws-region: %s\n%s    role-to-assume: %s\n", pad, configureAWSAction, pad, pad, pad, hostedVorpalRegion, pad, roleARN)
+	}
+	fmt.Fprintf(&b, "%s- name: Install GitHub CLI\n%s  env:\n%s    GH_CLI_VERSION: %s\n%s    GH_CLI_SHA256_X64: %s\n%s    GH_CLI_SHA256_ARM64: %s\n%s  run: |\n", pad, pad, pad, githubCLIVersion, pad, githubCLISHA256X64, pad, githubCLISHA256ARM64, pad)
+	for _, line := range []string{
+		"case \"$RUNNER_ARCH\" in",
+		"  X64) arch=amd64; expected_sha256=\"$GH_CLI_SHA256_X64\" ;;",
+		"  ARM64) arch=arm64; expected_sha256=\"$GH_CLI_SHA256_ARM64\" ;;",
+		"  *) echo \"::error::Unsupported runner architecture: $RUNNER_ARCH\"; exit 1 ;;",
+		"esac",
+		"archive=\"gh_${GH_CLI_VERSION}_linux_${arch}.tar.gz\"",
+		"curl --fail --location --silent --show-error \\",
+		"  \"https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}\" \\",
+		"  --output \"$RUNNER_TEMP/$archive\"",
+		"printf '%s  %s\\n' \"$expected_sha256\" \"$RUNNER_TEMP/$archive\" | sha256sum --check -",
+		"tar -xzf \"$RUNNER_TEMP/$archive\" -C \"$RUNNER_TEMP\"",
+		"mkdir -p \"$RUNNER_TEMP/gh-bin\"",
+		"install -m 0755 \"$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh\" \"$RUNNER_TEMP/gh-bin/gh\"",
+		"echo \"$RUNNER_TEMP/gh-bin\" >> \"$GITHUB_PATH\"",
+	} {
+		fmt.Fprintf(&b, "%s    %s\n", pad, line)
+	}
+	fmt.Fprintf(&b, "%s- uses: %s\n", pad, setupVorpalAction)
+	if podIdentity {
+		fmt.Fprintf(&b, "%s  env:\n%s    AWS_REGION: %s\n", pad, pad, hostedVorpalRegion)
+	}
+	fmt.Fprintf(&b, "%s  with:\n%s    registry-backend: s3\n%s    registry-backend-s3-bucket: %s\n%s    version: %s\n", pad, pad, pad, hostedVorpalRegistryBucket, pad, hostedVorpalVersion)
+	return b.String()
 }
 
 // validateVisibility rejects an unknown visibility. The key is top-level only:

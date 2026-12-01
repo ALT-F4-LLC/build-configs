@@ -214,6 +214,10 @@ func (c TypeScriptFrontendConfig) NeedsWorkflowVorpalSetup() bool {
 	return c.Runner() != PrivateRunner
 }
 
+func (c TypeScriptFrontendConfig) NeedsWorkflowVorpalSetupForJob(job string) bool {
+	return c.NeedsVorpalSetupForJob(job)
+}
+
 // DeploymentJobIf adds a mandatory push-only guard around the configured ref condition.
 func (c TypeScriptFrontendConfig) DeploymentJobIf(deployment TypeScriptFrontendDeployment) string {
 	return "github.event_name == 'push' && (" + deployment.Deploy.If + ")"

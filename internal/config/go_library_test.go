@@ -117,6 +117,7 @@ type goLibraryWorkflow struct {
 		Permissions map[string]string `yaml:"permissions"`
 		RunsOn      string            `yaml:"runs-on"`
 		Steps       []struct {
+			Name  string `yaml:"name"`
 			Run   string `yaml:"run"`
 			Shell string `yaml:"shell"`
 			Uses  string `yaml:"uses"`
@@ -143,8 +144,8 @@ func TestGoLibraryCIRunsCheckThenTestOnVorpalShell(t *testing.T) {
 
 	for name, wantRuns := range map[string][]string{"check": {"just secret-scan", "just doc-validate", "just check", "just vuln-scan"}, "test": {"just test"}} {
 		job := wf.Jobs[name]
-		if job.RunsOn != "altf4llc" {
-			t.Errorf("job %s runs-on = %q, want altf4llc", name, job.RunsOn)
+		if job.RunsOn != PrivateKubernetesRunner {
+			t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, PrivateKubernetesRunner)
 		}
 		if want := "${{ " + goCobraCliForkGuard + " }}"; job.If != want {
 			t.Errorf("job %s if = %q, want %q", name, job.If, want)
@@ -155,6 +156,9 @@ func TestGoLibraryCIRunsCheckThenTestOnVorpalShell(t *testing.T) {
 		var runs []string
 		for _, step := range job.Steps {
 			if step.Run == "" {
+				continue
+			}
+			if step.Name == "Install GitHub CLI" {
 				continue
 			}
 			runs = append(runs, step.Run)
