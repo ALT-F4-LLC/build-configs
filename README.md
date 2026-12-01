@@ -224,13 +224,15 @@ renders whatever `vorpal.excludeTools` holds.
 With `gitleaks`, the job checks out the full history so it
 scans every commit; allowlist a false positive in a `.gitleaks.toml` or
 `.gitleaksignore` at the repository root. With `privateModules` set, the job
-writes the GitHub App token to `~/.netrc` after the credential-free scans,
-before `just check` and `just vuln-scan`, and always removes it afterward.
+writes the GitHub App token to `~/.netrc` after the credential-free scans and
+before the credentialed lint/test steps and `just vuln-scan`, then always
+removes it.
 A failed step stops the steps after it. Earlier versions ran
 `doc-validate`, `secret-scan` and `vuln-scan` as separate jobs; a repository
 that requires those status checks must require `check` instead.
-Generated CI runs `test` only for `go-library`, and for
-`typescript-frontend` with `scripts.test` set, as the last `check` step.
+Generated CI runs `just test` in the `go-lambda` check job and in
+`go-library`'s test job. `typescript-frontend` runs tests in its `check`
+job when `scripts.test` is set.
 
 The job after `check` in every generated workflow needs `check`, so a failed
 check or scan blocks it: `build` in `go-cobra-cli`, `go-lambda`,
@@ -251,33 +253,59 @@ template: go-library
 visibility: public
 ```
 
-- `private`, the default when the key is absent, runs every job on the
-  `altf4llc` runner group. That runner carries Vorpal, so a private render has
-  no setup step.
+- `private`, the default when the key is absent, runs every job on
+  `altf4llc-k8s`. Set `parameters.github.runsOn` to choose one runner for the
+  repository, or `parameters.github.jobs.<job>.runsOn` to override a
+  particular job. A job override wins over the repository runner, which wins
+  over the visibility default. The legacy `altf4llc` runner remains available;
+  it already carries Vorpal.
 - `public` runs every job on `ubuntu-latest`. A GitHub-hosted runner has no
-  Vorpal, so each job starts with `ALT-F4-LLC/setup-vorpal-action`, pinned to
-  Vorpal 0.6.0, before any step that runs through the Vorpal shell. The step
-  selects the `altf4llc-vorpal-registry` S3 registry, because the local
-  registry a fresh runner starts holds none of the tool aliases the
-  development environment fetches. A registry needs AWS credentials, which
-  come from GitHub OIDC and not from stored keys: ahead of the setup step,
+  Vorpal, so each job installs a checksum-pinned GitHub CLI and starts
+  `ALT-F4-LLC/setup-vorpal-action`, pinned to Vorpal 0.6.0, before any step
+  that runs through the Vorpal shell. The step selects the
+  `altf4llc-vorpal-registry` S3 registry, because the local registry a fresh
+  runner starts holds none of the tool aliases the development environment
+  fetches. A registry needs AWS credentials, which come from GitHub OIDC and
+  not from stored keys: ahead of the setup step,
   `aws-actions/configure-aws-credentials` assumes
   `arn:aws:iam::677459762413:role/altf4llc-gha-<name>-vorpal` in `us-west-2`,
   and the setup action passes the session it exports to the Vorpal services.
-  Each job therefore carries `id-token: write`. The repository needs no AWS
-  secret or variable, but the role must exist in terraform-aws-gha-iam: trusted
-  by this repository's OIDC subjects (`ref:refs/heads/main`, `pull_request`,
-  and any `environment:<name>` a job uses) and allowed `s3:GetObject` and
+  Each hosted-runner job that bootstraps Vorpal therefore carries
+  `id-token: write`. The repository needs no AWS secret or variable, but the
+  role must exist in terraform-aws-gha-iam: trusted by this repository's OIDC
+  subjects (`ref:refs/heads/main`, `pull_request`, and any
+  `environment:<name>` a job uses) and allowed `s3:GetObject` and
   `s3:PutObject` on `altf4llc-vorpal-registry/*`; Vorpal's worker pushes every
-  artifact it builds, and a failed push fails the build. The Vorpal services keep
-  the session for the whole job, so a job longer than the role's maximum
+  artifact it builds, and a failed push fails the build. The Vorpal services
+  keep the session for the whole job, so a job longer than the role's maximum
   session (one hour by default) loses registry access. Every job builds the
-  development environment cold, which takes longer than on the altf4llc
-  runner. A public render is tested here by its generated workflow only, not on
-  a GitHub-hosted runner, and no run can pass until the role exists.
-- Any other value is an error, and so is `visibility` under `parameters`. The
-  `terraform` template also rejects `public`, because its plan artifact holds
-  cleartext variable and state values.
+  development environment cold.
+- The `altf4llc-k8s` and `altf4llc-k8s-arm64` runners use EKS Pod Identity,
+  not a GitHub OIDC AWS role, for the Vorpal registry. Their setup step passes
+  `AWS_REGION: us-west-2`, installs `gh` for release attestation, and does not
+  grant `id-token: write` solely for Vorpal. The setup action supports x64 and
+  aarch64, but consumer Vorpal lockfiles must also include `aarch64-linux`
+  before an ARM64 Vorpal build is supported.
+- TypeScript deployment jobs use the runner's AWS CLI directly; Kubernetes
+  runners install `awscli` for these jobs, while hosted and legacy runners use
+  their existing AWS CLI installations.
+- Example:
+
+```yaml
+parameters:
+  github:
+    runsOn: altf4llc
+    jobs:
+      build:
+        runsOn: altf4llc-k8s-arm64
+```
+
+  Here `build` runs on ARM64 while other jobs use `altf4llc`. Keys under
+  `github.jobs` are the rendered workflow job IDs, such as `deploy-prod`.
+
+- Any other visibility value is an error, and so is `visibility` under
+  `parameters`. The `terraform` template also rejects `public`, because its
+  plan artifact holds cleartext variable and state values.
 - Build jobs take the architecture of the runner, so a deploying repository
   moved to a hosted runner builds for the architecture that runner has.
 - Pull requests from forks still skip every job, because they carry neither
@@ -289,11 +317,12 @@ visibility: public
 shows the job-specific identity, Doppler login, owners guard, test/check, and
 package-metadata refresh options together.
 
-`terraform` also reads these options, under `parameters.github`:
+`terraform` reads these options under `parameters.github`; the common
+`runsOn` and `jobs.<job>.runsOn` settings are available to every template:
 
-- `runsOn` overrides the runner that `visibility` picks, for every job. A
-  runner other than `altf4llc` gets the Vorpal setup step, whichever option
-  chose it.
+- `runsOn` is the legacy repository-wide override and remains supported,
+  including by terraform-quirk-* configurations. `jobs.plan.runsOn` and
+  `jobs.apply.runsOn` override it only for their respective jobs.
 - `appToken: true` adds an `actions/create-github-app-token` step to the
   plan and apply jobs, after the role is assumed and before checkout. It
   reads the `ALTF4LLC_GITHUB_APP_CLIENT_ID` variable and the
@@ -386,6 +415,10 @@ internal tooling. This is the template this CLI uses.
 
 To use it, you need to run the generator and then run `go mod init` and
 `go mod tidy`.
+
+The generated `check` job runs both `just check` (or `just lint` with
+`privateModules`) and `just test`. When Lambda packaging runs on an in-cluster
+runner, the `build` job installs `zip`, which the packaging recipe requires.
 
 #### Services
 
@@ -704,8 +737,10 @@ The Docker steps set `DOCKER_CONFIG` to `${{ runner.temp }}/docker`, so the
 credential never reaches the runner's shared `~/.docker/config.json`; a
 credential helper on the runner's `PATH` would still receive it. The `push`
 job carries a `concurrency` group per ref with `queue: max` and without
-`cancel-in-progress`, so pushes to `main` run one at a time through the
-runner's Docker daemon and every commit gets its image tag. No `run:` line
+`cancel-in-progress` only when the job resolves to the legacy `altf4llc`
+runner. That runner shares a Docker daemon, so pushes to `main` run one at a
+time and every commit gets its image tag; in-cluster jobs have a per-job daemon
+and omit the queue. No `run:` line
 carries a GitHub expression. Every job carries the fork guard, and `check` and
 `build` have `permissions: contents: read` only.
 
@@ -809,11 +844,15 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   a run starts waiting, not dispatch time, and does not guarantee FIFO; `queue:
   max` allows up to 100 pending runs and cancels additional runs when full.
 - `workflow.buildOnForkPullRequests: true` opts the frontend check/build jobs
-  out of the default fork guard. `workflow.youtubeRefreshCommand` runs only in
-  the build job and requires both configured secret names. The generated step
-  skips refresh when either secret is unavailable, leaving the tracked JSON
-  available to the build; it does not change secret availability or use
-  `pull_request_target`.
+  out of the default fork guard only when their effective runner is not an ARC
+  Pod Identity runner. Jobs resolving to `altf4llc-k8s` or
+  `altf4llc-k8s-arm64` always retain the same-repository fork guard because
+  those runners use Pod Identity for the private Vorpal registry. The opt-in
+  behavior remains unchanged for other runners. `workflow.youtubeRefreshCommand`
+  runs only in the build job and requires both configured secret names. The
+  generated step skips refresh when either secret is unavailable, leaving the
+  tracked JSON available to the build; it does not change secret availability
+  or use `pull_request_target`.
 - Application lock maintenance stays with the consuming repository; this
   template installs with `bun install --frozen-lockfile` and does not create or
   update its app lock. From the app root, after SDK tooling is added, use the
@@ -892,9 +931,11 @@ The CI `check` job runs `secret-scan`, `doc-validate`, `check`, `vuln-scan`
 and, with `scripts.test`, `test`. The `build` job needs `check` and runs
 `generate`, then `just export-site` when `workflow.artifactName` is set, or
 `just package <name>` otherwise. Both jobs carry the fork guard and
-`permissions: contents: read` only. On the altf4llc runner no job requests an
-OIDC token, reads a secret, or deploys; a `public` render adds
-`id-token: write` for the Vorpal registry role.
+`permissions: contents: read` on the private in-cluster runners; their
+Vorpal setup uses Pod Identity without adding `id-token: write`. A
+`public` render adds `id-token: write` for the hosted-runner Vorpal registry
+role. Configured deploy jobs request their own OIDC permission for their AWS
+role.
 
 There is no deploy job because quirk-frontend-portal, the repository this
 template was shaped on, deploys by hand from a workstation (`aws s3 sync` and

@@ -17,6 +17,12 @@ parameters:
     # account: "677459762413"
     # region: us-west-2
     # githubEnvironment: production
+  # Optional runner overrides. Job settings take precedence over runsOn.
+  # github:
+  #   runsOn: altf4llc
+  #   jobs:
+  #     push:
+  #       runsOn: altf4llc-k8s
   # Optional: shell lines for a `generate` recipe that `check` depends on.
   # generate:
   #   - just build-data

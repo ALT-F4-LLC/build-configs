@@ -31,6 +31,7 @@ type terraformCIWorkflowJob struct {
 }
 
 type terraformCIWorkflowStep struct {
+	Name  string            `yaml:"name"`
 	Env   map[string]string `yaml:"env"`
 	ID    string            `yaml:"id"`
 	If    string            `yaml:"if"`
@@ -77,17 +78,17 @@ func terraformCINormalizeRun(run string) string {
 	return run
 }
 
-func TestTerraformDefaultRunnerIsAltf4llc(t *testing.T) {
+func TestTerraformDefaultRunnerIsPrivateKubernetes(t *testing.T) {
 	cfg := NewTerraformConfig(Config{Name: "demo"})
 	if cfg.GitHub.RunsOn != "" {
 		t.Errorf("default github.runsOn = %q, want unset so visibility decides", cfg.GitHub.RunsOn)
 	}
-	if got := cfg.Runner(); got != "altf4llc" {
-		t.Errorf("default Runner() = %q, want %q", got, "altf4llc")
+	if got := cfg.Runner(); got != PrivateKubernetesRunner {
+		t.Errorf("default Runner() = %q, want %q", got, PrivateKubernetesRunner)
 	}
 }
 
-func TestTerraformWorkflowJobsRunOnAltf4llc(t *testing.T) {
+func TestTerraformWorkflowJobsRunOnPrivateKubernetesRunner(t *testing.T) {
 	terraformVorpalRender(t, nil)
 
 	wf := terraformCIParseWorkflow(t)
@@ -96,8 +97,8 @@ func TestTerraformWorkflowJobsRunOnAltf4llc(t *testing.T) {
 		t.Fatalf("jobs = %q, want [apply check plan]", got)
 	}
 	for name, job := range wf.Jobs {
-		if job.RunsOn != "altf4llc" {
-			t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, "altf4llc")
+		if job.RunsOn != PrivateKubernetesRunner {
+			t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, PrivateKubernetesRunner)
 		}
 	}
 }
@@ -129,6 +130,37 @@ func TestTerraformWorkflowJobsRunOnConfiguredRunner(t *testing.T) {
 	}
 	if got, want := wf.Jobs["apply"].If, "${{ ("+terraformCIForkGuard+") && (github.ref == 'refs/heads/main') }}"; got != want {
 		t.Errorf("job apply if =\n  %q\nwant\n  %q", got, want)
+	}
+}
+
+func TestTerraformWorkflowJobRunnerOverridesRepositoryRunner(t *testing.T) {
+	terraformVorpalRender(t, map[string]interface{}{
+		"github": map[string]interface{}{
+			"runsOn": "altf4llc",
+			"jobs": map[string]interface{}{
+				"plan": map[string]interface{}{"runsOn": "custom-plan-runner"},
+			},
+		},
+	})
+
+	wf := terraformCIParseWorkflow(t)
+	for name, job := range wf.Jobs {
+		want := "altf4llc"
+		if name == "plan" {
+			want = "custom-plan-runner"
+			if !slices.ContainsFunc(job.Steps, func(step terraformCIWorkflowStep) bool {
+				return step.Uses == setupVorpalAction
+			}) {
+				t.Errorf("plan job lacks Vorpal setup for its runner override")
+			}
+		} else if slices.ContainsFunc(job.Steps, func(step terraformCIWorkflowStep) bool {
+			return step.Uses == setupVorpalAction
+		}) {
+			t.Errorf("%s job unexpectedly sets up Vorpal on altf4llc", name)
+		}
+		if job.RunsOn != want {
+			t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, want)
+		}
 	}
 }
 
@@ -194,6 +226,9 @@ func TestTerraformWorkflowRunsJustThroughVorpalShellAfterCheckout(t *testing.T) 
 				var runs []string
 				for i, step := range job.Steps {
 					if step.Run == "" {
+						continue
+					}
+					if step.Name == "Install GitHub CLI" {
 						continue
 					}
 					runs = append(runs, terraformCINormalizeRun(step.Run))

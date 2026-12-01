@@ -31,6 +31,7 @@ type goCobraCliWorkflowJob struct {
 }
 
 type goCobraCliWorkflowStep struct {
+	Name  string `yaml:"name"`
 	If    string `yaml:"if"`
 	Run   string `yaml:"run"`
 	Shell string `yaml:"shell"`
@@ -106,7 +107,7 @@ func TestGoCobraCliVorpalShellHonorsBcignore(t *testing.T) {
 	}
 }
 
-func TestGoCobraCliWorkflowJobsRunOnAltf4llcThroughVorpalShell(t *testing.T) {
+func TestGoCobraCliWorkflowJobsRunOnPrivateKubernetesThroughVorpalShell(t *testing.T) {
 	for name, parameters := range map[string]map[string]interface{}{
 		"default":         nil,
 		"private modules": goCobraCliPrivateModules,
@@ -120,8 +121,8 @@ func TestGoCobraCliWorkflowJobsRunOnAltf4llcThroughVorpalShell(t *testing.T) {
 			}
 			wantIf := "${{ " + goCobraCliForkGuard + " }}"
 			for jobName, job := range wf.Jobs {
-				if job.RunsOn != "altf4llc" {
-					t.Errorf("job %s runs-on = %q, want %q", jobName, job.RunsOn, "altf4llc")
+				if job.RunsOn != PrivateKubernetesRunner {
+					t.Errorf("job %s runs-on = %q, want %q", jobName, job.RunsOn, PrivateKubernetesRunner)
 				}
 				if job.If != wantIf {
 					t.Errorf("job %s if = %q, want %q", jobName, job.If, wantIf)
@@ -136,6 +137,9 @@ func TestGoCobraCliWorkflowJobsRunOnAltf4llcThroughVorpalShell(t *testing.T) {
 						checkedOut = true
 					}
 					if step.Run == "" {
+						continue
+					}
+					if step.Name == "Install GitHub CLI" {
 						continue
 					}
 					runs++

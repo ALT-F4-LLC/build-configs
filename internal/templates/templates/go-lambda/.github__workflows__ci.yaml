@@ -16,13 +16,13 @@ jobs:
     if: {{ .ForkGuardedIf "" }}
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "check" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "check" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsVorpalSetupForJob "check" }}
+{{ .VorpalSetupStepForJob "check" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
       {{- if .HasDevTool "gitleaks" }}
@@ -61,6 +61,8 @@ jobs:
           username: ${{"{{"}} secrets.ALTF4LLC_GITHUB_APP_USER {{"}}"}}
       - run: just lint
         shell: bash .github/vorpal-shell.sh {0}
+      - run: just test
+        shell: bash .github/vorpal-shell.sh {0}
       {{- if .HasDevTool "govulncheck" }}
       - run: just vuln-scan
         shell: bash .github/vorpal-shell.sh {0}
@@ -73,6 +75,8 @@ jobs:
         shell: bash .github/vorpal-shell.sh {0}
       {{- end }}
       - run: just check
+        shell: bash .github/vorpal-shell.sh {0}
+      - run: just test
         shell: bash .github/vorpal-shell.sh {0}
       {{- if .HasDevTool "govulncheck" }}
       - run: just vuln-scan
@@ -87,15 +91,19 @@ jobs:
       - check
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "build" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "build" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsVorpalSetupForJob "build" }}
+{{ .VorpalSetupStepForJob "build" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
+      {{- if and .Lambdas (.NeedsZipInstallForJob "build") }}
+      - name: Install zip for Lambda packaging
+        run: sudo apt-get update && sudo apt-get install -y zip
+      {{- end }}
       {{- if .Generate }}
       - run: just generate
         shell: bash .github/vorpal-shell.sh {0}
@@ -156,10 +164,10 @@ jobs:
       group: deploy-{{ .Environment }}
       cancel-in-progress: false
       queue: max
-    runs-on: {{ $.Runner }}
+    runs-on: {{ $.RunnerForJob (printf "deploy-%s" .Environment) }}
     steps:
-{{- if $.NeedsVorpalSetup }}
-{{ $.VorpalSetupStep 6 }}
+{{- if $.NeedsVorpalSetupForJob (printf "deploy-%s" .Environment) }}
+{{ $.VorpalSetupStepForJob (printf "deploy-%s" .Environment) 6 }}
 {{- end }}
       - uses: actions/checkout@v7
       - uses: aws-actions/configure-aws-credentials@v6

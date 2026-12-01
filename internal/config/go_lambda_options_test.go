@@ -16,6 +16,7 @@ type goLambdaOptionsWorkflow struct {
 			Matrix map[string][]string `yaml:"matrix"`
 		} `yaml:"strategy"`
 		Steps []struct {
+			Name string            `yaml:"name"`
 			Run  string            `yaml:"run"`
 			Uses string            `yaml:"uses"`
 			With map[string]string `yaml:"with"`
@@ -122,7 +123,7 @@ func goLambdaBuildRuns(t *testing.T, wf goLambdaOptionsWorkflow) []string {
 	}
 	var runs []string
 	for _, step := range job.Steps {
-		if step.Run != "" && !strings.HasPrefix(step.Run, "rm -f") {
+		if step.Run != "" && step.Name != "Install GitHub CLI" && step.Name != "Install zip for Lambda packaging" && !strings.HasPrefix(step.Run, "rm -f") {
 			runs = append(runs, step.Run)
 		}
 	}

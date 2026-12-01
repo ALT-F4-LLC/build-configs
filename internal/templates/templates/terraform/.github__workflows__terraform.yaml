@@ -25,13 +25,13 @@ jobs:
     if: ${{"{{"}} github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository {{"}}"}}
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "check" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "check" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 4 }}
+{{- if .NeedsVorpalSetupForJob "check" }}
+{{ .VorpalSetupStepForJob "check" 4 }}
 {{- end }}
     - uses: actions/checkout@v7
       with:
@@ -63,10 +63,10 @@ jobs:
       contents: read
       id-token: write
       pull-requests: write
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "plan" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 4 }}
+{{- if .NeedsVorpalSetupForJob "plan" }}
+{{ .VorpalSetupStepForJob "plan" 4 }}
 {{- end }}
     - uses: aws-actions/configure-aws-credentials@v6
       with:
@@ -219,10 +219,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "apply" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 4 }}
+{{- if .NeedsVorpalSetupForJob "apply" }}
+{{ .VorpalSetupStepForJob "apply" 4 }}
 {{- end }}
     - uses: aws-actions/configure-aws-credentials@v6
       with:

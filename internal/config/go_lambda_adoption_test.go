@@ -229,7 +229,7 @@ func TestGoLambdaCheckJobWritesNetrcOnlyForPrivateModules(t *testing.T) {
 				t.Fatalf("check job not found:\n%s", ci)
 			}
 			check := ci[start+1:]
-			if end := strings.Index(check, "\n\n  "); end >= 0 {
+			if end := strings.Index(check, "\n  build:\n"); end >= 0 {
 				check = check[:end]
 			}
 
@@ -237,18 +237,22 @@ func TestGoLambdaCheckJobWritesNetrcOnlyForPrivateModules(t *testing.T) {
 				t.Errorf("check job has netrc steps = %v, want %v:\n%s", got, tc.want, check)
 			}
 			if !tc.want {
-				if !strings.Contains(check, "just check") || strings.Contains(check, "just lint") {
-					t.Errorf("without private modules the check job runs just check only:\n%s", check)
+				if !strings.Contains(check, "just check") || !strings.Contains(check, "just test") || strings.Contains(check, "just lint") {
+					t.Errorf("without private modules the check job runs just check and just test, not just lint:\n%s", check)
 				}
 				return
 			}
 
 			// Everything that reads the repository's inputs runs before the token
-			// is on disk; only the linter runs after it.
+			// is on disk; lint and tests run while it is available.
 			generate, client := strings.Index(check, "just generate"), strings.Index(check, "just build-client")
 			token, lint := strings.Index(check, "generate-token"), strings.Index(check, "just lint")
 			if generate < 0 || client < generate || token < client || lint < token {
 				t.Errorf("want generate, build-client, token, lint; got %d, %d, %d, %d:\n%s", generate, client, token, lint, check)
+			}
+			test, cleanup := strings.Index(check, "just test"), strings.Index(check, "rm -f ~/.netrc")
+			if test <= lint || cleanup <= test {
+				t.Errorf("want just test after lint and before netrc cleanup; got lint=%d test=%d cleanup=%d:\n%s", lint, test, cleanup, check)
 			}
 			if strings.Contains(check, "just check") {
 				t.Errorf("check job runs just check after the token, which re-runs generate and build-client:\n%s", check)

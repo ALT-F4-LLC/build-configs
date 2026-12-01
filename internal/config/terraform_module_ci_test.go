@@ -24,6 +24,7 @@ type terraformModuleWorkflowJob struct {
 }
 
 type terraformModuleWorkflowStep struct {
+	Name  string `yaml:"name"`
 	Run   string `yaml:"run"`
 	Shell string `yaml:"shell"`
 	Uses  string `yaml:"uses"`
@@ -66,7 +67,7 @@ func terraformModuleJustfileRecipes(src string) map[string][]string {
 	return recipes
 }
 
-func TestTerraformModuleWorkflowJobsRunOnAltf4llcThroughVorpalShell(t *testing.T) {
+func TestTerraformModuleWorkflowJobsRunOnPrivateKubernetesRunnerThroughVorpalShell(t *testing.T) {
 	terraformModuleRenderTemp(t, "demo-module", nil)
 
 	wf := terraformModuleParseWorkflow(t)
@@ -76,8 +77,8 @@ func TestTerraformModuleWorkflowJobsRunOnAltf4llcThroughVorpalShell(t *testing.T
 	}
 	wantShell := "bash " + terraformModuleShellPath + " {0}"
 	for name, job := range wf.Jobs {
-		if job.RunsOn != "altf4llc" {
-			t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, "altf4llc")
+		if job.RunsOn != PrivateKubernetesRunner {
+			t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, PrivateKubernetesRunner)
 		}
 		if job.Permissions["contents"] != "read" || len(job.Permissions) != 1 {
 			t.Errorf("job %s permissions = %v, want only contents: read", name, job.Permissions)
@@ -86,17 +87,26 @@ func TestTerraformModuleWorkflowJobsRunOnAltf4llcThroughVorpalShell(t *testing.T
 			!strings.Contains(job.If, "github.event.pull_request.head.repo.full_name == github.repository") {
 			t.Errorf("job %s if = %q, want a same-repository guard as a GitHub expression", name, job.If)
 		}
-		if len(job.Steps) == 0 || job.Steps[0].Uses != "actions/checkout@v7" {
-			t.Errorf("job %s does not start with actions/checkout@v7: %+v", name, job.Steps)
+		checkout := slices.IndexFunc(job.Steps, func(step terraformModuleWorkflowStep) bool {
+			return step.Uses == "actions/checkout@v7"
+		})
+		if checkout < 0 {
+			t.Errorf("job %s has no actions/checkout@v7: %+v", name, job.Steps)
 		}
 		runs := 0
-		for _, step := range job.Steps {
+		for i, step := range job.Steps {
 			if step.Run == "" {
+				continue
+			}
+			if step.Name == "Install GitHub CLI" {
 				continue
 			}
 			runs++
 			if step.Shell != wantShell {
 				t.Errorf("job %s step %q shell = %q, want %q", name, step.Run, step.Shell, wantShell)
+			}
+			if i < checkout {
+				t.Errorf("job %s step %q runs before checkout", name, step.Run)
 			}
 		}
 		if runs == 0 {

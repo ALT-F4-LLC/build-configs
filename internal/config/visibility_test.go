@@ -25,6 +25,7 @@ var visibilityTemplates = []struct {
 }
 
 type visibilityStep struct {
+	Name string            `yaml:"name"`
 	Uses string            `yaml:"uses"`
 	With map[string]string `yaml:"with"`
 	Env  map[string]string `yaml:"env"`
@@ -87,21 +88,58 @@ func publicVisibilityTemplates() []struct {
 }
 
 const (
-	visibilitySetupAction = "ALT-F4-LLC/setup-vorpal-action@0.2.1"
+	visibilitySetupAction = "ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920"
 	visibilityRoleAction  = "aws-actions/configure-aws-credentials@v6"
 	visibilityDemoRole    = "arn:aws:iam::677459762413:role/altf4llc-gha-demo-vorpal"
 )
 
-// assertVorpalSetup checks the two steps a hosted runner starts with: the
-// OIDC role session, then the setup action, which takes its AWS credentials
-// from the job environment the first step exports. The job also needs
-// id-token: write for the OIDC token.
+func assertGitHubCLIInstall(t *testing.T, name string, step visibilityStep) {
+	t.Helper()
+	if step.Name != "Install GitHub CLI" {
+		t.Errorf("job %s CLI step name = %q, want Install GitHub CLI", name, step.Name)
+	}
+	if step.Env["GH_CLI_VERSION"] != githubCLIVersion {
+		t.Errorf("job %s GH_CLI_VERSION = %q, want %q", name, step.Env["GH_CLI_VERSION"], githubCLIVersion)
+	}
+	for _, tc := range []struct{ key, want string }{
+		{"GH_CLI_SHA256_X64", githubCLISHA256X64},
+		{"GH_CLI_SHA256_ARM64", githubCLISHA256ARM64},
+	} {
+		if got := step.Env[tc.key]; got != tc.want {
+			t.Errorf("job %s %s = %q, want %q", name, tc.key, got, tc.want)
+		}
+	}
+	for _, want := range []string{"X64) arch=amd64", "ARM64) arch=arm64", "sha256sum --check -"} {
+		if !strings.Contains(step.Run, want) {
+			t.Errorf("job %s CLI install script does not contain %q", name, want)
+		}
+	}
+}
+
+func assertSetupAction(t *testing.T, name string, setup visibilityStep) {
+	t.Helper()
+	if setup.Uses != visibilitySetupAction {
+		t.Errorf("job %s setup step uses %q, want %q", name, setup.Uses, visibilitySetupAction)
+	}
+	for key, want := range map[string]string{
+		"version":                    "0.6.0",
+		"registry-backend":           "s3",
+		"registry-backend-s3-bucket": "altf4llc-vorpal-registry",
+	} {
+		if got := setup.With[key]; got != want {
+			t.Errorf("job %s setup with.%s = %q, want %q", name, key, got, want)
+		}
+	}
+}
+
+// assertVorpalSetup checks hosted runner setup: the OIDC role session, the
+// checksum-pinned GitHub CLI needed by the action, then setup-vorpal-action.
 func assertVorpalSetup(t *testing.T, name string, job visibilityJob) {
 	t.Helper()
-	if len(job.Steps) < 2 {
-		t.Fatalf("job %s has %d steps, want the role and setup steps first", name, len(job.Steps))
+	if len(job.Steps) < 3 {
+		t.Fatalf("job %s has %d steps, want the role, GitHub CLI, and setup steps first", name, len(job.Steps))
 	}
-	role, setup := job.Steps[0], job.Steps[1]
+	role, cli, setup := job.Steps[0], job.Steps[1], job.Steps[2]
 	if role.Uses != visibilityRoleAction {
 		t.Errorf("job %s first step uses %q, want %q", name, role.Uses, visibilityRoleAction)
 	}
@@ -114,18 +152,8 @@ func assertVorpalSetup(t *testing.T, name string, job visibilityJob) {
 			t.Errorf("job %s role with.%s = %q, want %q", name, key, got, want)
 		}
 	}
-	if setup.Uses != visibilitySetupAction {
-		t.Errorf("job %s second step uses %q, want %q", name, setup.Uses, visibilitySetupAction)
-	}
-	for key, want := range map[string]string{
-		"version":                    "0.6.0",
-		"registry-backend":           "s3",
-		"registry-backend-s3-bucket": "altf4llc-vorpal-registry",
-	} {
-		if got := setup.With[key]; got != want {
-			t.Errorf("job %s setup with.%s = %q, want %q", name, key, got, want)
-		}
-	}
+	assertGitHubCLIInstall(t, name, cli)
+	assertSetupAction(t, name, setup)
 	if len(setup.Env) != 0 {
 		t.Errorf("job %s setup step sets env %v; its AWS credentials come from the role step", name, setup.Env)
 	}
@@ -134,8 +162,21 @@ func assertVorpalSetup(t *testing.T, name string, job visibilityJob) {
 	}
 }
 
-// A repository with no visibility key is private, so every template keeps the
-// altf4llc runner group and installs nothing, which keeps its existing output.
+func assertPodIdentityVorpalSetup(t *testing.T, name string, job visibilityJob) {
+	t.Helper()
+	if len(job.Steps) < 2 {
+		t.Fatalf("job %s has %d steps, want the GitHub CLI and setup steps first", name, len(job.Steps))
+	}
+	cli, setup := job.Steps[0], job.Steps[1]
+	assertGitHubCLIInstall(t, name, cli)
+	assertSetupAction(t, name, setup)
+	if len(setup.Env) != 1 || setup.Env["AWS_REGION"] != hostedVorpalRegion {
+		t.Errorf("job %s setup env = %v, want AWS_REGION=%s", name, setup.Env, hostedVorpalRegion)
+	}
+}
+
+// Private visibility defaults to the in-cluster runner and bootstraps Vorpal
+// through Pod Identity on every job.
 func TestVisibilityDefaultsToPrivateRunnerOnEveryTemplate(t *testing.T) {
 	for _, visibility := range []string{"", VisibilityPrivate} {
 		for _, tc := range visibilityTemplates {
@@ -143,17 +184,72 @@ func TestVisibilityDefaultsToPrivateRunnerOnEveryTemplate(t *testing.T) {
 				wf := visibilityRender(t, Config{Name: "demo", Template: tc.template, Visibility: visibility}, tc.workflow)
 
 				for name, job := range wf.Jobs {
-					if job.RunsOn != "altf4llc" {
-						t.Errorf("job %s runs-on = %q, want altf4llc", name, job.RunsOn)
+					if job.RunsOn != PrivateKubernetesRunner {
+						t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, PrivateKubernetesRunner)
 					}
-					for _, step := range job.Steps {
-						if strings.HasPrefix(step.Uses, "ALT-F4-LLC/setup-vorpal-action") {
-							t.Errorf("job %s installs Vorpal on the altf4llc runner, which carries it", name)
-						}
+					assertPodIdentityVorpalSetup(t, name, job)
+					if slices.Contains([]string{"check", "build", "test"}, name) && job.Permissions["id-token"] == "write" {
+						t.Errorf("job %s grants id-token: write only for Vorpal setup", name)
 					}
 				}
 			})
 		}
+	}
+}
+
+func TestRunnerOverridePrecedenceAcrossTemplates(t *testing.T) {
+	for _, tc := range visibilityTemplates {
+		t.Run(tc.template, func(t *testing.T) {
+			repoOverride := Config{
+				Name:     "demo",
+				Template: tc.template,
+				Parameters: map[string]any{
+					"github": map[string]any{"runsOn": PrivateRunner},
+				},
+			}
+			wf := visibilityRender(t, repoOverride, tc.workflow)
+			for name, job := range wf.Jobs {
+				if job.RunsOn != PrivateRunner {
+					t.Errorf("repository override job %s runs-on = %q, want %q", name, job.RunsOn, PrivateRunner)
+				}
+				if slices.ContainsFunc(job.Steps, func(step visibilityStep) bool {
+					return step.Uses == visibilitySetupAction || step.Name == "Install GitHub CLI"
+				}) {
+					t.Errorf("repository override job %s unexpectedly installs Vorpal tooling", name)
+				}
+			}
+
+			jobOverride := Config{
+				Name:     "demo",
+				Template: tc.template,
+				Parameters: map[string]any{
+					"github": map[string]any{
+						"runsOn": PrivateRunner,
+						"jobs": map[string]any{
+							"check": map[string]any{"runsOn": PrivateKubernetesARM64Runner},
+						},
+					},
+				},
+			}
+			wf = visibilityRender(t, jobOverride, tc.workflow)
+			for name, job := range wf.Jobs {
+				want := PrivateRunner
+				if name == "check" {
+					want = PrivateKubernetesARM64Runner
+					assertPodIdentityVorpalSetup(t, name, job)
+					if job.Permissions["id-token"] == "write" {
+						t.Errorf("job %s grants id-token: write only for Pod Identity Vorpal setup", name)
+					}
+				} else if slices.ContainsFunc(job.Steps, func(step visibilityStep) bool {
+					return step.Uses == visibilitySetupAction || step.Name == "Install GitHub CLI"
+				}) {
+					t.Errorf("job %s inherited repository override but unexpectedly installs Vorpal tooling", name)
+				}
+				if job.RunsOn != want {
+					t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, want)
+				}
+			}
+		})
 	}
 }
 
@@ -293,8 +389,8 @@ func TestVisibilityLoadsFromYAML(t *testing.T) {
 	}
 }
 
-// github.runsOn overrides what visibility picks. Any runner but the altf4llc
-// group lacks Vorpal, so the setup step follows the resolved runner.
+// Terraform's legacy github.runsOn overrides visibility for every job. Setup
+// follows the resolved runner and uses Pod Identity for the in-cluster default.
 func TestTerraformRunsOnOverridesVisibility(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -306,7 +402,7 @@ func TestTerraformRunsOnOverridesVisibility(t *testing.T) {
 		{"private custom runner", VisibilityPrivate, "ubuntu-latest", "ubuntu-latest", true},
 		{"private custom self-hosted runner", VisibilityPrivate, "custom-runner", "custom-runner", true},
 		{"private pinned to altf4llc", VisibilityPrivate, "altf4llc", "altf4llc", false},
-		{"private default", VisibilityPrivate, "", "altf4llc", false},
+		{"private default", VisibilityPrivate, "", PrivateKubernetesRunner, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			params := map[string]any{}
@@ -326,7 +422,11 @@ func TestTerraformRunsOnOverridesVisibility(t *testing.T) {
 					t.Errorf("job %s has setup step = %v, want %v", name, hasSetup, tc.wantSetup)
 				}
 				if tc.wantSetup {
-					assertVorpalSetup(t, name, job)
+					if runnerUsesPodIdentity(tc.wantRunner) {
+						assertPodIdentityVorpalSetup(t, name, job)
+					} else {
+						assertVorpalSetup(t, name, job)
+					}
 				}
 			}
 		})
