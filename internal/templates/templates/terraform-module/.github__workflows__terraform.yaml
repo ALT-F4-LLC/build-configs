@@ -16,13 +16,13 @@ jobs:
     if: ${{"{{"}} github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository {{"}}"}}
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "check" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "check" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsVorpalSetupForJob "check" }}
+{{ .VorpalSetupStepForJob "check" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
       {{- if .HasDevTool "gitleaks" }}
@@ -40,13 +40,13 @@ jobs:
       - check
     permissions:
       contents: read
-{{- if .NeedsVorpalSetup }}
+{{- if .NeedsVorpalOIDCForJob "build" }}
       id-token: write
 {{- end }}
-    runs-on: {{ .Runner }}
+    runs-on: {{ .RunnerForJob "build" }}
     steps:
-{{- if .NeedsVorpalSetup }}
-{{ .VorpalSetupStep 6 }}
+{{- if .NeedsVorpalSetupForJob "build" }}
+{{ .VorpalSetupStepForJob "build" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
       - run: just build

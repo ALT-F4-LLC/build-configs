@@ -38,6 +38,7 @@ type goLambdaWorkflowJob struct {
 }
 
 type goLambdaWorkflowStep struct {
+	Name  string `yaml:"name"`
 	If    string `yaml:"if"`
 	Run   string `yaml:"run"`
 	Shell string `yaml:"shell"`
@@ -116,7 +117,7 @@ func TestGoLambdaRendersExecutableVorpalShell(t *testing.T) {
 	}
 }
 
-func TestGoLambdaCIJobsRunOnAltf4llcThroughVorpalShell(t *testing.T) {
+func TestGoLambdaCIJobsRunOnPrivateKubernetesThroughVorpalShell(t *testing.T) {
 	for _, privateModules := range []string{"", "github.com/ALT-F4-LLC/quirk-service-kit"} {
 		t.Run("privateModules="+privateModules, func(t *testing.T) {
 			goLambdaRenderCI(t, privateModules)
@@ -128,16 +129,25 @@ func TestGoLambdaCIJobsRunOnAltf4llcThroughVorpalShell(t *testing.T) {
 			}
 			wantShell := "bash " + goLambdaVorpalShellPath + " {0}"
 			for name, job := range wf.Jobs {
-				if job.RunsOn != "altf4llc" {
-					t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, "altf4llc")
+				if job.RunsOn != PrivateKubernetesRunner {
+					t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, PrivateKubernetesRunner)
 				}
 				checkedOut := false
 				justRuns := 0
 				for _, step := range job.Steps {
+					if step.Name == "Install zip for Lambda packaging" {
+						continue
+					}
 					if strings.HasPrefix(step.Uses, "actions/checkout@") {
 						checkedOut = true
 					}
 					if step.Run == "" {
+						continue
+					}
+					if step.Name == "Install GitHub CLI" {
+						if step.Shell != "" {
+							t.Errorf("job %s GitHub CLI install shell = %q, want the runner default", name, step.Shell)
+						}
 						continue
 					}
 					if goLambdaIsCredentialStep(step) {
@@ -159,6 +169,36 @@ func TestGoLambdaCIJobsRunOnAltf4llcThroughVorpalShell(t *testing.T) {
 				if justRuns == 0 {
 					t.Errorf("job %s runs no just recipe", name)
 				}
+			}
+		})
+	}
+}
+
+func TestGoLambdaCheckJobRunsJustTestBeforeCleanup(t *testing.T) {
+	for _, privateModules := range []string{"", "github.com/ALT-F4-LLC/quirk-service-kit"} {
+		t.Run("privateModules="+privateModules, func(t *testing.T) {
+			goLambdaRenderCI(t, privateModules)
+			wf := goLambdaParseWorkflow(t)
+			steps := wf.Jobs["check"].Steps
+			testIndex := slices.IndexFunc(steps, func(step goLambdaWorkflowStep) bool { return step.Run == "just test" })
+			if testIndex < 0 {
+				t.Fatal("check job does not run just test")
+			}
+			if got, want := steps[testIndex].Shell, "bash "+goLambdaVorpalShellPath+" {0}"; got != want {
+				t.Errorf("just test shell = %q, want %q", got, want)
+			}
+			vulnIndex := slices.IndexFunc(steps, func(step goLambdaWorkflowStep) bool { return step.Run == "just vuln-scan" })
+			if vulnIndex < 0 || testIndex > vulnIndex {
+				t.Errorf("just test index %d should precede vuln-scan index %d", testIndex, vulnIndex)
+			}
+			cleanupIndex := slices.IndexFunc(steps, func(step goLambdaWorkflowStep) bool {
+				return step.Run == "rm -f ~/.netrc" && step.If == "always()"
+			})
+			if privateModules == "" && cleanupIndex >= 0 {
+				t.Errorf("check job unexpectedly cleans up a private-module token at step %d", cleanupIndex)
+			}
+			if privateModules != "" && (cleanupIndex < 0 || testIndex >= cleanupIndex) {
+				t.Errorf("just test index %d must precede netrc cleanup index %d", testIndex, cleanupIndex)
 			}
 		})
 	}

@@ -192,26 +192,34 @@ type TypeScriptFrontendDeployment struct {
 	DistributionID string       `json:"distributionID" yaml:"distributionID"`
 }
 
-// CheckJobIf returns the default fork guard or the explicit opt-in condition.
+// CheckJobIf returns the check job's fork condition, respecting Pod Identity.
 func (c TypeScriptFrontendConfig) CheckJobIf() string {
-	if c.Workflow.BuildOnForkPullRequests {
+	if c.buildOnForkPullRequestsForJob("check") {
 		return "!cancelled()"
 	}
 	return c.ForkGuardedIf("")
 }
 
-// BuildJobIf returns the default fork guard or the explicit opt-in condition.
+// BuildJobIf returns the build job's fork condition, respecting Pod Identity.
 func (c TypeScriptFrontendConfig) BuildJobIf() string {
-	if c.Workflow.BuildOnForkPullRequests {
+	if c.buildOnForkPullRequestsForJob("build") {
 		return "!cancelled() && needs.check.result == 'success'"
 	}
 	return c.ForkGuardedIf("")
+}
+
+func (c TypeScriptFrontendConfig) buildOnForkPullRequestsForJob(job string) bool {
+	return c.Workflow.BuildOnForkPullRequests && !runnerUsesPodIdentity(c.RunnerForJob(job))
 }
 
 // NeedsWorkflowVorpalSetup reports whether the selected workflow runner needs
 // Vorpal installed before its generated shell can be used.
 func (c TypeScriptFrontendConfig) NeedsWorkflowVorpalSetup() bool {
 	return c.Runner() != PrivateRunner
+}
+
+func (c TypeScriptFrontendConfig) NeedsWorkflowVorpalSetupForJob(job string) bool {
+	return c.NeedsVorpalSetupForJob(job)
 }
 
 // DeploymentJobIf adds a mandatory push-only guard around the configured ref condition.

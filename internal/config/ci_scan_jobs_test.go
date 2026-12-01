@@ -96,7 +96,7 @@ func scanJobsRender(t *testing.T, template, workflow string, parameters map[stri
 func scanJobsCheckRuns(wf scanJobsWorkflow) []string {
 	var runs []string
 	for _, s := range wf.Jobs["check"].Steps {
-		if s.Run != "" {
+		if s.Run != "" && s.Name != "Install GitHub CLI" {
 			runs = append(runs, s.Run)
 		}
 	}
@@ -223,15 +223,15 @@ func TestScanJobsVulnScanCleansUpPrivateModuleToken(t *testing.T) {
 	}
 }
 
-// Without private modules, go-lambda's check job runs `just check`, whose
-// recipe runs the generators, before the vuln scan that needs their output.
+// Without private modules, go-lambda's check job runs `just check` and
+// `just test` before the vuln scan that needs generated output.
 func TestScanJobsGoLambdaWithoutPrivateModulesOrdersChecks(t *testing.T) {
 	wf := scanJobsRender(t, GoLambdaName, ".github/workflows/ci.yaml", map[string]any{
 		"privateModules": "",
 		"generate":       []any{"just gen"},
 		"openapi":        map[string]any{"enable": true, "generateInCI": true},
 	})
-	want := []string{"just secret-scan", "just doc-validate", "just check", "just vuln-scan"}
+	want := []string{"just secret-scan", "just doc-validate", "just check", "just test", "just vuln-scan"}
 	if got := scanJobsCheckRuns(wf); !slices.Equal(got, want) {
 		t.Errorf("check runs %q, want %q", got, want)
 	}

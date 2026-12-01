@@ -16,12 +16,12 @@ const TerraformName = "terraform"
 // PlanArtifact configures the plan upload, and SerializePlans places every plan
 // in the shared tf-lock group.
 type GitHubConfig struct {
+	GitHubRunnerConfig
 	AppToken       bool                     `json:"appToken,omitempty" yaml:"appToken,omitempty"`
 	Env            map[string]string        `json:"env,omitempty" yaml:"env,omitempty"`
 	Plan           GitHubJobConfig          `json:"plan,omitempty" yaml:"plan,omitempty"`
 	Apply          GitHubJobConfig          `json:"apply,omitempty" yaml:"apply,omitempty"`
 	PlanArtifact   GitHubPlanArtifactConfig `json:"planArtifact,omitempty" yaml:"planArtifact,omitempty"`
-	RunsOn         string                   `json:"runsOn,omitempty" yaml:"runsOn,omitempty"`
 	SerializePlans bool                     `json:"serializePlans,omitempty" yaml:"serializePlans,omitempty"`
 }
 
@@ -201,20 +201,32 @@ func NewGitHubConfig() GitHubConfig {
 	}
 }
 
-// Runner returns the runner every job uses: github.runsOn when set, otherwise
-// the one the repository's visibility picks.
+// Runner returns the configured repository runner or visibility default.
 func (c TerraformConfig) Runner() string {
-	if c.GitHub.RunsOn != "" {
-		return c.GitHub.RunsOn
-	}
-	return c.Config.Runner()
+	return c.RunnerForJob("")
 }
 
-// NeedsVorpalSetup reports whether the jobs must install Vorpal, which every
-// runner but the altf4llc group requires, whether visibility or github.runsOn
-// chose it.
+func (c TerraformConfig) RunnerForJob(job string) string {
+	return resolveRunner(c.Visibility, c.GitHub.Jobs[job].RunsOn, c.GitHub.RunsOn)
+}
+
+// NeedsVorpalSetup reports whether the repository runner needs Vorpal setup.
 func (c TerraformConfig) NeedsVorpalSetup() bool {
-	return c.Runner() != PrivateRunner
+	return c.NeedsVorpalSetupForJob("")
+}
+
+func (c TerraformConfig) NeedsVorpalSetupForJob(job string) bool {
+	return c.RunnerForJob(job) != PrivateRunner
+}
+
+func (c TerraformConfig) NeedsVorpalOIDCForJob(job string) bool {
+	runner := c.RunnerForJob(job)
+	return runner != PrivateRunner && !runnerUsesPodIdentity(runner)
+}
+
+func (c TerraformConfig) VorpalSetupStepForJob(job string, indent int) string {
+	runner := c.RunnerForJob(job)
+	return vorpalSetupStep(indent, c.VorpalRoleARN(), runnerUsesPodIdentity(runner))
 }
 
 func NewTerraformConfigRole(name string) TerraformConfigRole {

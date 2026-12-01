@@ -169,8 +169,8 @@ func TestTypeScriptFrontendAltF4BlogGoldenAndIdempotence(t *testing.T) {
 	if !ok {
 		t.Fatalf("templater is %T, want TypeScriptFrontendConfig", tpl)
 	}
-	if frontend.Visibility != VisibilityPrivate || frontend.Runner() != "altf4llc" || frontend.NeedsWorkflowVorpalSetup() {
-		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / altf4llc / false", frontend.Visibility, frontend.Runner(), frontend.NeedsWorkflowVorpalSetup())
+	if frontend.Visibility != VisibilityPrivate || frontend.Runner() != PrivateKubernetesRunner || !frontend.NeedsWorkflowVorpalSetup() {
+		t.Errorf("blog visibility/runner/setup = %q / %q / %t, want private / %s / true", frontend.Visibility, frontend.Runner(), frontend.NeedsWorkflowVorpalSetup(), PrivateKubernetesRunner)
 	}
 	if frontend.Commands.Build != "if ! node ./node_modules/.bin/astro check; then exit 1; fi; node ./node_modules/.bin/astro build" ||
 		frontend.Commands.Check != "node ./node_modules/.bin/astro check" ||
@@ -288,7 +288,7 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"branches: [main]", "tags:", "      - \"*\"", "!cancelled()", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc",
+		"branches: [main]", "tags:", "      - \"*\"", "github.event_name != 'pull_request'", "github.event.pull_request.head.repo.full_name == github.repository", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc-k8s",
 		"name: \"astro-dist\"", "path: \"dist/\"", "- run: just export-site",
 		"actions/upload-artifact@v7", "actions/download-artifact@v8", "aws-actions/configure-aws-credentials@v6",
 		"- run: just build-notion-cli",
@@ -314,6 +314,20 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 	var parsed map[string]any
 	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
 		t.Fatalf("generated workflow is invalid YAML: %v", err)
+	}
+	var forkConditions struct {
+		Jobs map[string]struct {
+			If string `yaml:"if"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(workflow, &forkConditions); err != nil {
+		t.Fatalf("parse fork conditions: %v", err)
+	}
+	wantForkGuard := "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}"
+	for _, job := range []string{"check", "build"} {
+		if got := forkConditions.Jobs[job].If; got != wantForkGuard {
+			t.Errorf("%s job fork condition = %q, want %q", job, got, wantForkGuard)
+		}
 	}
 	if !strings.Contains(string(workflow), "github.event_name == 'push'") {
 		t.Fatal("deployment condition is missing the non-PR push guard")
@@ -374,6 +388,89 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 		if !strings.Contains(string(vorpal), want) {
 			t.Errorf("Vorpal program does not contain %q", want)
 		}
+	}
+}
+
+func TestTypeScriptFrontendForkConditionsFollowEffectiveRunners(t *testing.T) {
+	const forkGuard = "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}"
+	const optedInCheck = "!cancelled()"
+	const optedInBuild = "!cancelled() && needs.check.result == 'success'"
+	tests := []struct {
+		name        string
+		visibility  string
+		repoRunner  string
+		checkRunner string
+		buildRunner string
+		wantCheck   string
+		wantBuild   string
+	}{
+		{
+			name:       "private default runner",
+			visibility: VisibilityPrivate,
+			wantCheck:  forkGuard,
+			wantBuild:  forkGuard,
+		},
+		{
+			name:       "arm64 repository runner override",
+			visibility: VisibilityPrivate,
+			repoRunner: PrivateKubernetesARM64Runner,
+			wantCheck:  forkGuard,
+			wantBuild:  forkGuard,
+		},
+		{
+			name:        "Pod Identity check job override",
+			visibility:  VisibilityPrivate,
+			repoRunner:  PublicRunner,
+			checkRunner: PrivateKubernetesRunner,
+			wantCheck:   forkGuard,
+			wantBuild:   optedInBuild,
+		},
+		{
+			name:        "Pod Identity build job override",
+			visibility:  VisibilityPrivate,
+			repoRunner:  PublicRunner,
+			buildRunner: PrivateKubernetesARM64Runner,
+			wantCheck:   optedInCheck,
+			wantBuild:   forkGuard,
+		},
+		{
+			name:       "legacy runner opt-in",
+			visibility: VisibilityPrivate,
+			repoRunner: PrivateRunner,
+			wantCheck:  optedInCheck,
+			wantBuild:  optedInBuild,
+		},
+		{
+			name:       "public runner opt-in",
+			visibility: VisibilityPublic,
+			wantCheck:  optedInCheck,
+			wantBuild:  optedInBuild,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewTypeScriptFrontendConfig(Config{
+				Visibility: tc.visibility,
+				GitHub:     GitHubRunnerConfig{RunsOn: tc.repoRunner},
+			})
+			cfg.Workflow.BuildOnForkPullRequests = true
+			if tc.checkRunner != "" || tc.buildRunner != "" {
+				cfg.GitHub.Jobs = map[string]GitHubJobRunnerConfig{}
+				if tc.checkRunner != "" {
+					cfg.GitHub.Jobs["check"] = GitHubJobRunnerConfig{RunsOn: tc.checkRunner}
+				}
+				if tc.buildRunner != "" {
+					cfg.GitHub.Jobs["build"] = GitHubJobRunnerConfig{RunsOn: tc.buildRunner}
+				}
+			}
+			if got := cfg.CheckJobIf(); got != tc.wantCheck {
+				t.Errorf("CheckJobIf() = %q, want %q", got, tc.wantCheck)
+			}
+			if got := cfg.BuildJobIf(); got != tc.wantBuild {
+				t.Errorf("BuildJobIf() = %q, want %q", got, tc.wantBuild)
+			}
+		})
 	}
 }
 
@@ -841,8 +938,8 @@ func TestTypeScriptFrontendWorkflowHardening(t *testing.T) {
 				if len(job.Permissions) != 1 || job.Permissions["contents"] != "read" {
 					t.Errorf("job %s permissions = %v, want contents: read only", name, job.Permissions)
 				}
-				if job.RunsOn != "altf4llc" {
-					t.Errorf("job %s runs-on = %q, want altf4llc", name, job.RunsOn)
+				if job.RunsOn != PrivateKubernetesRunner {
+					t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, PrivateKubernetesRunner)
 				}
 				if job.Environment != nil {
 					t.Errorf("job %s runs in environment %v", name, job.Environment)
@@ -872,7 +969,7 @@ func TestTypeScriptFrontendWorkflowSteps(t *testing.T) {
 	}
 	var build []string
 	for _, s := range wf.Jobs["build"].Steps {
-		if s.Run != "" {
+		if s.Run != "" && s.Name != "Install GitHub CLI" {
 			build = append(build, s.Run)
 		}
 	}
@@ -894,7 +991,7 @@ func TestTypeScriptFrontendWorkflowSteps(t *testing.T) {
 	}
 	build = nil
 	for _, s := range wf.Jobs["build"].Steps {
-		if s.Run != "" {
+		if s.Run != "" && s.Name != "Install GitHub CLI" {
 			build = append(build, s.Run)
 		}
 	}

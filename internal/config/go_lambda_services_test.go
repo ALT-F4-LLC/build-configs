@@ -85,7 +85,7 @@ func TestGoLambdaServiceOnly(t *testing.T) {
 	}
 	var runs []string
 	for _, step := range wf.Jobs["build"].Steps {
-		if step.Run != "" && !strings.HasPrefix(step.Run, "rm -f") {
+		if step.Run != "" && step.Name != "Install GitHub CLI" && step.Name != "Install zip for Lambda packaging" && !strings.HasPrefix(step.Run, "rm -f") {
 			runs = append(runs, step.Run)
 		}
 	}
@@ -131,7 +131,7 @@ func TestGoLambdaServiceCI(t *testing.T) {
 	}
 	var runs, uploads []string
 	for _, step := range build.Steps {
-		if step.Run != "" && !strings.HasPrefix(step.Run, "rm -f") {
+		if step.Run != "" && step.Name != "Install GitHub CLI" && step.Name != "Install zip for Lambda packaging" && !strings.HasPrefix(step.Run, "rm -f") {
 			runs = append(runs, step.Run)
 		}
 		if strings.HasPrefix(step.Uses, "actions/upload-artifact") {

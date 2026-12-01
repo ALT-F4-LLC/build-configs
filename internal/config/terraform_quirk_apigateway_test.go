@@ -15,7 +15,7 @@ import (
 // terraform-quirk-apigateway on the terraform template. It keeps the platform
 // directory token from the Nix-era file and drops the deploy key, setupNix,
 // providers and runsOn: nixos. None of those exist on the template, and the
-// jobs run on the default altf4llc runner.
+// jobs run on the default in-cluster runner.
 const terraformQuirkAPIGatewayYAML = `---
 name: terraform-quirk-apigateway
 template: terraform
@@ -81,8 +81,8 @@ func TestTerraformQuirkAPIGatewayConfigValues(t *testing.T) {
 	if cfg.GitHub.RunsOn != "" {
 		t.Errorf("GitHub.RunsOn = %q, want unset", cfg.GitHub.RunsOn)
 	}
-	if got := cfg.Runner(); got != "altf4llc" {
-		t.Errorf("Runner() = %q, want altf4llc", got)
+	if got := cfg.Runner(); got != PrivateKubernetesRunner {
+		t.Errorf("Runner() = %q, want %q", got, PrivateKubernetesRunner)
 	}
 	if cfg.Role.PlanARN != terraformQuirkAPIGatewayPlanARN {
 		t.Errorf("Role.PlanARN = %q, want %q", cfg.Role.PlanARN, terraformQuirkAPIGatewayPlanARN)
@@ -103,8 +103,8 @@ func TestTerraformQuirkAPIGatewayWorkflow(t *testing.T) {
 	wf := terraformCIParseWorkflow(t)
 
 	for name, job := range wf.Jobs {
-		if job.RunsOn != "altf4llc" {
-			t.Errorf("job %s runs-on = %q, want altf4llc", name, job.RunsOn)
+		if job.RunsOn != PrivateKubernetesRunner {
+			t.Errorf("job %s runs-on = %q, want %q", name, job.RunsOn, PrivateKubernetesRunner)
 		}
 	}
 	if src := terraformVorpalReadFile(t, terraformCIWorkflowPath); strings.Contains(src, "nix") {

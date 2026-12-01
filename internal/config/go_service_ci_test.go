@@ -35,6 +35,7 @@ type goServiceWorkflowJob struct {
 }
 
 type goServiceWorkflowStep struct {
+	Name  string            `yaml:"name"`
 	Env   map[string]string `yaml:"env"`
 	ID    string            `yaml:"id"`
 	If    string            `yaml:"if"`
@@ -49,6 +50,16 @@ func goServiceCIConfigs() map[string]func() GoServiceConfig {
 	return map[string]func() GoServiceConfig{
 		"default": func() GoServiceConfig { return NewGoServiceConfig(Config{Name: "demo", Template: GoServiceName}) },
 		"bot":     goServiceBotConfig,
+		"legacy repository runner": func() GoServiceConfig {
+			cfg := goServiceBotConfig()
+			cfg.GitHub.RunsOn = PrivateRunner
+			return cfg
+		},
+		"legacy push job override": func() GoServiceConfig {
+			cfg := goServiceBotConfig()
+			cfg.GitHub.Jobs = map[string]GitHubJobRunnerConfig{"push": {RunsOn: PrivateRunner}}
+			return cfg
+		},
 		"no private modules with image": func() GoServiceConfig {
 			cfg := goServiceBotConfig()
 			cfg.PrivateModules = ""
@@ -74,8 +85,8 @@ func goServiceParseWorkflow(t *testing.T) goServiceWorkflow {
 	return wf
 }
 
-// Every job carries the fork guard, runs on the self-hosted runner, and runs
-// its just recipes through the Vorpal shell. check and build read the
+// Every job carries the fork guard, uses its resolved runner, and runs its
+// just recipes through the Vorpal shell. check and build read the
 // repository only; with an image, the push job alone may request an OIDC
 // token, and only for pushes to main.
 func TestGoServiceCIJobsForkGuardAndPermissions(t *testing.T) {
@@ -111,8 +122,8 @@ func TestGoServiceCIJobsForkGuardAndPermissions(t *testing.T) {
 				if job != "push" && j.Environment != "" {
 					t.Errorf("job %s environment = %q, want none", job, j.Environment)
 				}
-				if j.RunsOn != "altf4llc" {
-					t.Errorf("job %s runs-on = %q, want altf4llc", job, j.RunsOn)
+				if wantRunner := c.RunnerForJob(job); j.RunsOn != wantRunner {
+					t.Errorf("job %s runs-on = %q, want %q", job, j.RunsOn, wantRunner)
 				}
 				for _, step := range j.Steps {
 					if strings.HasPrefix(step.Run, "just ") && step.Shell != "bash .github/vorpal-shell.sh {0}" {
@@ -176,7 +187,8 @@ func TestGoServiceCIKeepsSecretsOutOfRunLines(t *testing.T) {
 // assumes the configured role through OIDC for 15 minutes, logs in with no
 // static credential to the computed ECR registry from a per-job
 // DOCKER_CONFIG, pushes, and always logs out. It holds no App token, netrc,
-// generator or service build, and pushes per ref queue one at a time.
+// generator or service build. Legacy altf4llc pushes queue per ref because
+// that runner shares a Docker daemon.
 func TestGoServiceCIPushesImageFromMainOnly(t *testing.T) {
 	for name, cfg := range goServiceCIConfigs() {
 		c := cfg()
@@ -249,13 +261,34 @@ func goServiceCheckPushGating(t *testing.T, wf goServiceWorkflow, c GoServiceCon
 	if !slices.Equal(push.Needs, []string{"build"}) {
 		t.Errorf("push needs = %q, want [build]", push.Needs)
 	}
-	if push.Concurrency["group"] != "push-${{ github.ref }}" || push.Concurrency["cancel-in-progress"] != false || push.Concurrency["queue"] != "max" {
-		t.Errorf("push concurrency = %v, want group push-${{ github.ref }}, no cancel-in-progress, queue max", push.Concurrency)
+	if c.RunnerForJob("push") == PrivateRunner {
+		if push.Concurrency["group"] != "push-${{ github.ref }}" || push.Concurrency["cancel-in-progress"] != false || push.Concurrency["queue"] != "max" {
+			t.Errorf("legacy push concurrency = %v, want group push-${{ github.ref }}, no cancel-in-progress, queue max", push.Concurrency)
+		}
+	} else if len(push.Concurrency) != 0 {
+		t.Errorf("push on %q has concurrency = %v, want none", c.RunnerForJob("push"), push.Concurrency)
 	}
 	if push.Environment != c.Image.GithubEnvironment {
 		t.Errorf("push environment = %q, want %q", push.Environment, c.Image.GithubEnvironment)
 	}
-	steps := push.Steps
+	offset := 0
+	if c.NeedsVorpalSetupForJob("push") {
+		if c.NeedsVorpalOIDCForJob("push") {
+			if len(push.Steps) < 3 || !strings.HasPrefix(push.Steps[0].Uses, goServiceAWSAction) ||
+				push.Steps[1].Name != "Install GitHub CLI" ||
+				!strings.HasPrefix(push.Steps[2].Uses, "ALT-F4-LLC/setup-vorpal-action@") {
+				t.Fatalf("hosted Vorpal setup steps = %+v, want OIDC, GitHub CLI, setup action", push.Steps[:min(3, len(push.Steps))])
+			}
+			offset = 3
+		} else {
+			if len(push.Steps) < 2 || push.Steps[0].Name != "Install GitHub CLI" ||
+				!strings.HasPrefix(push.Steps[1].Uses, "ALT-F4-LLC/setup-vorpal-action@") {
+				t.Fatalf("Pod Identity Vorpal setup steps = %+v, want GitHub CLI and setup action", push.Steps[:min(2, len(push.Steps))])
+			}
+			offset = 2
+		}
+	}
+	steps := push.Steps[offset:]
 	want := []string{"actions/checkout@", "actions/download-artifact@", "just --version", goServiceAWSAction, goServiceRegistryLogin, `just push "$REGISTRY" "$TAG"`, `docker logout "$REGISTRY"`}
 	if len(steps) != len(want) {
 		t.Fatalf("push steps = %+v, want %q", steps, want)
@@ -334,7 +367,7 @@ func TestGoServiceCIOrdersGenerateAndPackages(t *testing.T) {
 	runs := func(job string) []string {
 		var out []string
 		for _, s := range wf.Jobs[job].Steps {
-			if s.Run != "" {
+			if s.Run != "" && s.Name != "Install GitHub CLI" {
 				out = append(out, s.Run)
 			}
 		}
