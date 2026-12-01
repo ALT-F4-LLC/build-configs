@@ -37,6 +37,7 @@ var (
 		"jq:1.8.1",
 		"just:1.45.0",
 		"rumdl:0.3.2",
+		"terraform-docs:0.25.1",
 	}
 
 	terraformModuleDefaultTools = []string{
@@ -44,6 +45,7 @@ var (
 		"jq:1.8.1",
 		"just:1.45.0",
 		"rumdl:0.3.2",
+		"terraform-docs:0.25.1",
 	}
 )
 
