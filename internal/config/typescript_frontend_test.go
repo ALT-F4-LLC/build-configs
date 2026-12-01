@@ -288,7 +288,7 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"branches: [main]", "tags:", "      - \"*\"", "!cancelled()", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc",
+		"branches: [main]", "tags:", "      - \"*\"", "github.event_name != 'pull_request'", "github.event.pull_request.head.repo.full_name == github.repository", "tracked JSON", "secrets.YOUTUBE_DATA_API_KEY", "runs-on: altf4llc-k8s",
 		"name: \"astro-dist\"", "path: \"dist/\"", "- run: just export-site",
 		"actions/upload-artifact@v7", "actions/download-artifact@v8", "aws-actions/configure-aws-credentials@v6",
 		"- run: just build-notion-cli",
@@ -314,6 +314,20 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 	var parsed map[string]any
 	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
 		t.Fatalf("generated workflow is invalid YAML: %v", err)
+	}
+	var forkConditions struct {
+		Jobs map[string]struct {
+			If string `yaml:"if"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(workflow, &forkConditions); err != nil {
+		t.Fatalf("parse fork conditions: %v", err)
+	}
+	wantForkGuard := "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}"
+	for _, job := range []string{"check", "build"} {
+		if got := forkConditions.Jobs[job].If; got != wantForkGuard {
+			t.Errorf("%s job fork condition = %q, want %q", job, got, wantForkGuard)
+		}
 	}
 	if !strings.Contains(string(workflow), "github.event_name == 'push'") {
 		t.Fatal("deployment condition is missing the non-PR push guard")
@@ -374,6 +388,89 @@ func TestTypeScriptFrontendOptInSiteWorkflow(t *testing.T) {
 		if !strings.Contains(string(vorpal), want) {
 			t.Errorf("Vorpal program does not contain %q", want)
 		}
+	}
+}
+
+func TestTypeScriptFrontendForkConditionsFollowEffectiveRunners(t *testing.T) {
+	const forkGuard = "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}"
+	const optedInCheck = "!cancelled()"
+	const optedInBuild = "!cancelled() && needs.check.result == 'success'"
+	tests := []struct {
+		name        string
+		visibility  string
+		repoRunner  string
+		checkRunner string
+		buildRunner string
+		wantCheck   string
+		wantBuild   string
+	}{
+		{
+			name:       "private default runner",
+			visibility: VisibilityPrivate,
+			wantCheck:  forkGuard,
+			wantBuild:  forkGuard,
+		},
+		{
+			name:       "arm64 repository runner override",
+			visibility: VisibilityPrivate,
+			repoRunner: PrivateKubernetesARM64Runner,
+			wantCheck:  forkGuard,
+			wantBuild:  forkGuard,
+		},
+		{
+			name:        "Pod Identity check job override",
+			visibility:  VisibilityPrivate,
+			repoRunner:  PublicRunner,
+			checkRunner: PrivateKubernetesRunner,
+			wantCheck:   forkGuard,
+			wantBuild:   optedInBuild,
+		},
+		{
+			name:        "Pod Identity build job override",
+			visibility:  VisibilityPrivate,
+			repoRunner:  PublicRunner,
+			buildRunner: PrivateKubernetesARM64Runner,
+			wantCheck:   optedInCheck,
+			wantBuild:   forkGuard,
+		},
+		{
+			name:       "legacy runner opt-in",
+			visibility: VisibilityPrivate,
+			repoRunner: PrivateRunner,
+			wantCheck:  optedInCheck,
+			wantBuild:  optedInBuild,
+		},
+		{
+			name:       "public runner opt-in",
+			visibility: VisibilityPublic,
+			wantCheck:  optedInCheck,
+			wantBuild:  optedInBuild,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewTypeScriptFrontendConfig(Config{
+				Visibility: tc.visibility,
+				GitHub:     GitHubRunnerConfig{RunsOn: tc.repoRunner},
+			})
+			cfg.Workflow.BuildOnForkPullRequests = true
+			if tc.checkRunner != "" || tc.buildRunner != "" {
+				cfg.GitHub.Jobs = map[string]GitHubJobRunnerConfig{}
+				if tc.checkRunner != "" {
+					cfg.GitHub.Jobs["check"] = GitHubJobRunnerConfig{RunsOn: tc.checkRunner}
+				}
+				if tc.buildRunner != "" {
+					cfg.GitHub.Jobs["build"] = GitHubJobRunnerConfig{RunsOn: tc.buildRunner}
+				}
+			}
+			if got := cfg.CheckJobIf(); got != tc.wantCheck {
+				t.Errorf("CheckJobIf() = %q, want %q", got, tc.wantCheck)
+			}
+			if got := cfg.BuildJobIf(); got != tc.wantBuild {
+				t.Errorf("BuildJobIf() = %q, want %q", got, tc.wantBuild)
+			}
+		})
 	}
 }
 

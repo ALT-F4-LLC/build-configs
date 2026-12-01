@@ -844,11 +844,15 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   a run starts waiting, not dispatch time, and does not guarantee FIFO; `queue:
   max` allows up to 100 pending runs and cancels additional runs when full.
 - `workflow.buildOnForkPullRequests: true` opts the frontend check/build jobs
-  out of the default fork guard. `workflow.youtubeRefreshCommand` runs only in
-  the build job and requires both configured secret names. The generated step
-  skips refresh when either secret is unavailable, leaving the tracked JSON
-  available to the build; it does not change secret availability or use
-  `pull_request_target`.
+  out of the default fork guard only when their effective runner is not an ARC
+  Pod Identity runner. Jobs resolving to `altf4llc-k8s` or
+  `altf4llc-k8s-arm64` always retain the same-repository fork guard because
+  those runners use Pod Identity for the private Vorpal registry. The opt-in
+  behavior remains unchanged for other runners. `workflow.youtubeRefreshCommand`
+  runs only in the build job and requires both configured secret names. The
+  generated step skips refresh when either secret is unavailable, leaving the
+  tracked JSON available to the build; it does not change secret availability
+  or use `pull_request_target`.
 - Application lock maintenance stays with the consuming repository; this
   template installs with `bun install --frozen-lockfile` and does not create or
   update its app lock. From the app root, after SDK tooling is added, use the

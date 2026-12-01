@@ -81,7 +81,7 @@ on:
 
 jobs:
   check:
-    if: "!cancelled()"
+    if: "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}"
     permissions:
       contents: read
     runs-on: altf4llc-k8s
@@ -127,7 +127,7 @@ jobs:
         shell: bash .github/vorpal-shell.sh {0}
 
   build:
-    if: "!cancelled() && needs.check.result == 'success'"
+    if: "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}"
     needs:
       - check
     permissions:
