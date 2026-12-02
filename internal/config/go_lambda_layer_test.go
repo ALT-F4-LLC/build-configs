@@ -495,7 +495,7 @@ func TestGoLambdaLayerPackageRejectsLibraryArchive(t *testing.T) {
 		}
 	}
 	binaryPath := filepath.Join(artifact, "bin", cfg.Layer.BuildName())
-	build := exec.Command("go", "build", "-o", binaryPath, ".")
+	build := exec.Command("go", "build", "-o", binaryPath, ".") //nolint:gosec // builds a test fixture in a temporary module
 	build.Dir = moduleRoot
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build library package archive: %v\n%s", err, out)
