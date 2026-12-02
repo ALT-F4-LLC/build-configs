@@ -121,7 +121,10 @@ func (l GoLambdaLayerConfig) validateIncludes(includes []string) error {
 	if len(includes) == 0 {
 		return nil
 	}
-	for _, required := range []string{l.Source, "go.mod", "go.sum"} {
+	if l.Source != "." && !goLambdaLayerSourceIncluded(includes, l.Source) {
+		return fmt.Errorf("vorpal.includes must include layer.source %q and the Go module files when layer is configured; missing %q", l.Source, l.Source)
+	}
+	for _, required := range []string{"go.mod", "go.sum"} {
 		if !goLambdaLayerPathIncluded(includes, required) {
 			return fmt.Errorf("vorpal.includes must include layer.source %q and the Go module files when layer is configured; missing %q", l.Source, required)
 		}
@@ -129,15 +132,18 @@ func (l GoLambdaLayerConfig) validateIncludes(includes []string) error {
 	return nil
 }
 
-func goLambdaLayerPathIncluded(includes []string, required string) bool {
-	required = path.Clean(required)
+func goLambdaLayerSourceIncluded(includes []string, source string) bool {
 	for _, include := range includes {
-		if include == "**" {
+		if include == "." || strings.Contains(source, include) || (!strings.ContainsAny(include, "*?[]") && strings.HasPrefix(include, source+"/")) {
 			return true
 		}
-		include = strings.TrimSuffix(include, "/**")
-		include = path.Clean(include)
-		if include == "." || include == required || strings.HasPrefix(required, include+"/") {
+	}
+	return false
+}
+
+func goLambdaLayerPathIncluded(includes []string, required string) bool {
+	for _, include := range includes {
+		if strings.Contains(required, include) {
 			return true
 		}
 	}

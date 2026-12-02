@@ -220,9 +220,10 @@ func TestGoLambdaLayerValidation(t *testing.T) {
 			},
 		},
 		{
-			name: "source allowlist omits root package",
+			name: "source allowlist omits package",
 			want: "vorpal.includes",
 			mutate: func(c *GoLambdaConfig) {
+				c.Layer.Source = "internal/layer"
 				c.Vorpal.Includes = []string{"cmd", "go.mod", "go.sum"}
 			},
 		},
@@ -614,4 +615,37 @@ func TestGoLambdaLayerWorkflowBuildsOnPRAndPublishesOnlyOnMainPush(t *testing.T)
 
 func shellQuoteGoLambdaTest(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func TestGoLambdaLayerIncludesSupportExplicitPackageFiles(t *testing.T) {
+	cfg := goLambdaLayerExampleConfig(t)
+	if err := cfg.Layer.validateIncludes([]string{"go.mod", "go.sum", "main.go", "helper.go"}); err != nil {
+		t.Fatalf("root package files were rejected: %v", err)
+	}
+
+	cfg.Layer.Source = "internal/layer"
+	if err := cfg.Layer.validateIncludes([]string{"go.mod", "go.sum", "internal/layer/main.go", "internal/layer/helper.go"}); err != nil {
+		t.Fatalf("explicit source-package files were rejected: %v", err)
+	}
+}
+
+func TestGoLambdaLayerIncludesTreatDoubleStarLiterally(t *testing.T) {
+	cfg := goLambdaLayerExampleConfig(t)
+	cfg.Layer.Source = "internal/layer"
+	for _, include := range []string{"**", "internal/layer/**"} {
+		if err := cfg.Layer.validateIncludes([]string{include, "go.mod", "go.sum"}); err == nil || !strings.Contains(err.Error(), "vorpal.includes") {
+			t.Fatalf("validateIncludes error = %v, want an error for the literal include %q", err, include)
+		}
+	}
+}
+
+func TestGoLambdaLayerIncludesUseLiteralSubstrings(t *testing.T) {
+	cfg := goLambdaLayerExampleConfig(t)
+	cfg.Layer.Source = "internal/layer"
+	if err := cfg.Layer.validateIncludes([]string{"layer", "go"}); err != nil {
+		t.Fatalf("Vorpal includes literal substrings of file paths: %v", err)
+	}
+	if err := cfg.Layer.validateIncludes([]string{"internal/layer", "./go.mod", "go.sum"}); err == nil || !strings.Contains(err.Error(), "go.mod") {
+		t.Fatalf("validateIncludes error = %v, want an error for unmatched literal ./go.mod", err)
+	}
 }
