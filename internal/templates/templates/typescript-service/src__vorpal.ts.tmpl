@@ -6,12 +6,17 @@
 import {
   ConfigContext,
   OciImage,
+  SYSTEMS,
   TypeScript,
   TypeScriptDevelopmentEnvironment,
+  getSystemStr,
 } from "@altf4llc/vorpal-sdk";
 
-const systems = ["x86_64-linux", "aarch64-linux"];
+type ImageTarget = { artifact: string; system: string };
+
+const systems = SYSTEMS;
 const shellArtifact = {{ printf "%q" .DevEnvironment }};
+const imageArtifact = {{ printf "%q" .ImageArtifact }};
 const services = [
 {{- range .Services }}
   {{ printf "%q" . }},
@@ -23,9 +28,9 @@ const sourceIncludes = [
   {{ printf "%q" . }},
 {{- end }}
 ];
-const imageTargets = [
+const imageTargets: ImageTarget[] = [
 {{- range .ImageTargets }}
-  { artifact: {{ printf "%q" .ImageArtifact }}, system: {{ printf "%q" .System }} },
+  { artifact: {{ printf "%q" $.ImageArtifact }}, system: {{ printf "%q" .System }} },
 {{- end }}
 ];
 
@@ -47,26 +52,27 @@ async function main(): Promise<void> {
       .withEntrypoint(entrypoint)
       .withIncludes(sourceIncludes)
       .build(context);
-  } else {
-    const imageTarget = imageTargets.find((candidate) => candidate.artifact === target);
-    if (!imageTarget) {
-      throw new Error(`unknown artifact target: ${target}`);
+  } else if (target === imageArtifact) {
+    const system = getSystemStr(context.getSystem());
+    if (!imageTargets.some((candidate) => candidate.system === system)) {
+      throw new Error(`unsupported image system: ${system}`);
     }
 
-    const serviceArtifacts = [];
-    for (const service of services) {
-      serviceArtifacts.push(
-        await new TypeScript(service, [imageTarget.system])
+    const serviceArtifacts = await Promise.all(
+      services.map((service) =>
+        new TypeScript(service, [system])
           .withEntrypoint(entrypoint)
           .withIncludes(sourceIncludes)
           .build(context),
-      );
-    }
+      ),
+    );
     const rootfs = await context.fetchArtifactAlias({{ printf "%q" .Image.Rootfs }});
-    await new OciImage(target, rootfs)
-      .withAliases([`${target}:latest`])
+    await new OciImage(imageArtifact, rootfs)
+      .withAliases([`${imageArtifact}:latest`])
       .withArtifacts(serviceArtifacts)
       .build(context);
+  } else {
+    throw new Error(`unknown artifact target: ${target}`);
   }
 
   await context.run();

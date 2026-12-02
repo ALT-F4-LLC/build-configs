@@ -101,7 +101,7 @@ func (c TypeScriptServiceConfig) ImageTargets() []TypeScriptServiceImageTarget {
 		targets = append(targets, TypeScriptServiceImageTarget{
 			System:        system,
 			Arch:          arch,
-			ImageArtifact: c.Name + "-image-" + arch,
+			ImageArtifact: c.Name + "-image",
 			BuildJob:      "build-" + arch,
 			PushJob:       "push-" + arch,
 		})
@@ -111,6 +111,26 @@ func (c TypeScriptServiceConfig) ImageTargets() []TypeScriptServiceImageTarget {
 
 func (c TypeScriptServiceConfig) HasImage() bool                { return c.Image.Repository != "" }
 func (c TypeScriptServiceConfig) HasMultipleImageTargets() bool { return len(c.ImageTargets()) > 1 }
+
+func (c TypeScriptServiceConfig) ImageArtifact() string { return c.Name + "-image" }
+
+func (c TypeScriptServiceConfig) RunnerForJob(job string) string {
+	if runner := c.GitHub.Jobs[job].RunsOn; runner != "" {
+		return runner
+	}
+	if c.GitHub.RunsOn != "" {
+		return c.GitHub.RunsOn
+	}
+	if c.Visibility == VisibilityPublic {
+		return PublicRunner
+	}
+	return PrivateKubernetesRunner
+}
+
+func (c TypeScriptServiceConfig) NeedsVorpalOIDCForJob(job string) bool {
+	runner := c.RunnerForJob(job)
+	return runner != PrivateRunner && !runnerUsesPodIdentity(runner)
+}
 
 // RunnerForPlatform preserves job and repository overrides before selecting
 // the native runner for this Vorpal system and repository visibility.
@@ -234,10 +254,8 @@ func (c TypeScriptServiceConfig) validate() error {
 	if c.Image.GithubEnvironment != "" && !goServiceEnvironmentPattern.MatchString(c.Image.GithubEnvironment) {
 		return fmt.Errorf("image.githubEnvironment %q must start with a letter and hold only letters, digits, _ and -", c.Image.GithubEnvironment)
 	}
-	for _, target := range c.ImageTargets() {
-		if err := claim(target.ImageArtifact, "an image"); err != nil {
-			return err
-		}
+	if err := claim(c.ImageArtifact(), "the image"); err != nil {
+		return err
 	}
 	return nil
 }
@@ -250,9 +268,11 @@ func (c TypeScriptServiceConfig) renderMap() templates.RenderMap {
 		templates.VorpalCommonTemplates: vorpalCommonFiles(),
 		templates.TypeScriptServiceTemplates: {
 			".github/workflows/ci.yaml",
-			".github/scripts/publish-image.sh",
 			"justfile",
 			"Vorpal.toml",
+		},
+		templates.ImagePublisherTemplates: {
+			".github/scripts/publish-image.sh",
 		},
 	}
 }

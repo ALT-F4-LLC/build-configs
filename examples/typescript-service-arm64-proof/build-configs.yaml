@@ -1,0 +1,15 @@
+name: typescript-service-arm64-proof
+template: typescript-service
+visibility: public
+parameters:
+  services:
+    - typescript-service-arm64-proof
+  entrypoint: src/main.ts
+  image:
+    repository: proof/typescript-service-arm64-proof
+    roleArn: arn:aws:iam::000000000000:role/not-used-by-proof
+    account: "000000000000"
+    region: us-west-2
+    platforms:
+      - x86_64-linux
+      - aarch64-linux

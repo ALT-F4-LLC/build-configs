@@ -34,15 +34,24 @@ package-all:
     just package {{ printf "%q" . }}
 {{- end }}
 
-package-image system:
+{{- if .HasImage }}
+package-image system="":
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{"{{"}} system {{"}}"}}" in
+    target_system="{{"{{"}} system {{"}}"}}"
+    if [ -z "$target_system" ]; then
+      case "$(uname -m)" in
+        x86_64) target_system=x86_64-linux ;;
+        aarch64|arm64) target_system=aarch64-linux ;;
+        *) printf 'unsupported host architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
+      esac
+    fi
+    case "$target_system" in
       x86_64-linux) arch=amd64 ;;
       aarch64-linux) arch=arm64 ;;
-      *) printf 'unsupported platform: %s\n' "{{"{{"}} system {{"}}"}}" >&2; exit 1 ;;
+      *) printf 'unsupported platform: %s\n' "$target_system" >&2; exit 1 ;;
     esac
-    artifact='{{ .Name }}-image-'"$arch"
+    artifact='{{ .ImageArtifact }}'
     output=$(vorpal build --path "$artifact")
     mkdir -p "dist/$artifact"
     install -m 0644 "$output/image.tar" "dist/$artifact/image.tar"
@@ -51,4 +60,5 @@ push registry arch artifact promote:
     bash .github/scripts/publish-image.sh push "{{"{{"}} registry {{"}}"}}" "{{ .Image.Repository }}" "{{"{{"}} arch {{"}}"}}" "{{"{{"}} artifact {{"}}"}}" "{{"{{"}} promote {{"}}"}}"
 
 merge-image registry:
-    bash .github/scripts/publish-image.sh merge "{{"{{"}} registry {{"}}"}}" "{{ .Image.Repository }}" "{{"{{"}} RUNNER_TEMP {{"}}"}}/digests"{{ range .ImageTargets }} "{{ .Arch }}"{{ end }}
+    bash .github/scripts/publish-image.sh merge "{{"{{"}} registry {{"}}"}}" "{{ .Image.Repository }}" "${RUNNER_TEMP:?RUNNER_TEMP is not set}/digests"{{ range .ImageTargets }} "{{ .Arch }}"{{ end }}
+{{- end }}

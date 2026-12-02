@@ -92,6 +92,15 @@ func TestTypeScriptServiceRunnerDefaultsAndOverrides(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := NewTypeScriptServiceConfig(Config{Name: "demo", Visibility: tc.visibility})
+			wantJobRunner := PrivateKubernetesRunner
+			if tc.visibility == VisibilityPublic {
+				wantJobRunner = PublicRunner
+			}
+			for _, job := range []string{"check", "build", "merge"} {
+				if got := cfg.RunnerForJob(job); got != wantJobRunner {
+					t.Errorf("RunnerForJob(%s) = %q, want %q", job, got, wantJobRunner)
+				}
+			}
 			if got := cfg.RunnerForPlatform("build-"+tc.system, tc.system); got != tc.want {
 				t.Errorf("RunnerForPlatform = %q, want %q", got, tc.want)
 			}
@@ -106,6 +115,10 @@ func TestTypeScriptServiceRunnerDefaultsAndOverrides(t *testing.T) {
 	cfg.GitHub.Jobs = map[string]GitHubJobRunnerConfig{"build-arm64": {RunsOn: "job-runner"}}
 	if got := cfg.RunnerForPlatform("build-arm64", "aarch64-linux"); got != "job-runner" {
 		t.Errorf("job override = %q, want job-runner", got)
+	}
+	cfg.GitHub.Jobs = map[string]GitHubJobRunnerConfig{"merge": {RunsOn: "merge-runner"}}
+	if got := cfg.RunnerForJob("merge"); got != "merge-runner" {
+		t.Errorf("non-architecture job override = %q, want merge-runner", got)
 	}
 	cfg.GitHub.RunsOn = PrivateRunner
 	cfg.GitHub.Jobs = nil
@@ -154,8 +167,14 @@ func TestTypeScriptServiceImageTargetsUseStableSystemAndArchNames(t *testing.T) 
 	if targets[0].System != "x86_64-linux" || targets[0].Arch != "amd64" || targets[0].BuildJob != "build-amd64" {
 		t.Errorf("amd64 target = %+v", targets[0])
 	}
+	if targets[0].ImageArtifact != "agentic-mcp-services-image" {
+		t.Errorf("amd64 image artifact = %q, want stable service image name", targets[0].ImageArtifact)
+	}
 	if targets[1].System != "aarch64-linux" || targets[1].Arch != "arm64" || targets[1].BuildJob != "build-arm64" {
 		t.Errorf("arm64 target = %+v", targets[1])
+	}
+	if targets[1].ImageArtifact != targets[0].ImageArtifact {
+		t.Errorf("architecture image artifacts differ: %q vs %q", targets[0].ImageArtifact, targets[1].ImageArtifact)
 	}
 }
 
@@ -193,6 +212,16 @@ func TestTypeScriptServiceWorkflowPermissionsAndPublishGate(t *testing.T) {
 	}
 	if wf.Jobs["build-amd64"].RunsOn != PrivateKubernetesRunner || wf.Jobs["build-arm64"].RunsOn != PrivateKubernetesARM64Runner {
 		t.Errorf("private build runners = %q/%q", wf.Jobs["build-amd64"].RunsOn, wf.Jobs["build-arm64"].RunsOn)
+	}
+	if wf.Jobs["check"].RunsOn != PrivateKubernetesRunner || wf.Jobs["merge"].RunsOn != PrivateKubernetesRunner {
+		t.Errorf("private check/merge runners = %q/%q", wf.Jobs["check"].RunsOn, wf.Jobs["merge"].RunsOn)
+	}
+	checkLockUploaded := false
+	for _, step := range wf.Jobs["check"].Steps {
+		checkLockUploaded = checkLockUploaded || step.With["name"] == "vorpal-lock-check"
+	}
+	if !checkLockUploaded {
+		t.Error("check job does not upload its Vorpal.lock artifact")
 	}
 	for _, name := range []string{"push-amd64", "push-arm64", "merge"} {
 		job, ok := wf.Jobs[name]
@@ -237,6 +266,33 @@ func TestTypeScriptServicePublicWorkflowUsesRegistryOIDCAndNativeARM64(t *testin
 	}
 	if got := wf.Jobs["build-arm64"].RunsOn; got != PublicARM64Runner {
 		t.Errorf("public ARM64 build runs on %q, want %q", got, PublicARM64Runner)
+	}
+	if wf.Jobs["check"].RunsOn != PublicRunner || wf.Jobs["merge"].RunsOn != PublicRunner {
+		t.Errorf("public check/merge runners = %q/%q", wf.Jobs["check"].RunsOn, wf.Jobs["merge"].RunsOn)
+	}
+}
+
+func TestTypeScriptServiceWithoutImageStillBuildsServices(t *testing.T) {
+	wf := visibilityRender(t, Config{Name: "demo", Template: TypeScriptServiceName}, ".github/workflows/ci.yaml")
+	for _, name := range []string{"check", "build"} {
+		if _, ok := wf.Jobs[name]; !ok {
+			t.Fatalf("missing no-image job %s", name)
+		}
+	}
+	for _, name := range []string{"push-amd64", "push-arm64", "merge"} {
+		if _, ok := wf.Jobs[name]; ok {
+			t.Errorf("no-image workflow unexpectedly includes %s", name)
+		}
+	}
+	if wf.Jobs["build"].RunsOn != PrivateKubernetesRunner {
+		t.Errorf("no-image build runner = %q, want %q", wf.Jobs["build"].RunsOn, PrivateKubernetesRunner)
+	}
+	foundPackageAll := false
+	for _, step := range wf.Jobs["build"].Steps {
+		foundPackageAll = foundPackageAll || step.Run == "just package-all"
+	}
+	if !foundPackageAll {
+		t.Errorf("no-image build steps do not package services: %+v", wf.Jobs["build"].Steps)
 	}
 }
 
@@ -327,7 +383,7 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	if err := os.WriteFile(dockerPath, []byte(fakeDocker), 0o700); err != nil {
 		t.Fatalf("write fake docker: %v", err)
 	}
-	imageArtifact := "agentic-mcp-services-image-amd64"
+	imageArtifact := "agentic-mcp-services-image"
 	imageDir := filepath.Join("dist", imageArtifact)
 	if err := os.MkdirAll(imageDir, 0o700); err != nil {
 		t.Fatalf("mkdir image artifact: %v", err)
@@ -374,5 +430,23 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	}
 	if !strings.Contains(string(callLog), "imagetools create --tag registry.example/agentic-mcp-services/agent-mcp:abcdef0 registry.example/agentic-mcp-services/agent-mcp@"+digest) {
 		t.Errorf("merge did not use captured digests:\n%s", callLog)
+	}
+
+	missingDir := filepath.Join(root, "missing-digests")
+	if err := os.Mkdir(missingDir, 0o700); err != nil {
+		t.Fatalf("mkdir missing digest dir: %v", err)
+	}
+	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, missingDir, "amd64", "arm64")
+	cmd.Env = baseEnv
+	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "missing amd64 image digest file") {
+		t.Errorf("merge accepted missing digest file: %v\n%s", err, output)
+	}
+	if err := os.WriteFile(filepath.Join(missingDir, "amd64"), []byte("not-a-digest\n"), 0o600); err != nil {
+		t.Fatalf("write invalid digest: %v", err)
+	}
+	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, missingDir, "amd64", "arm64")
+	cmd.Env = baseEnv
+	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "invalid amd64 image digest") {
+		t.Errorf("merge accepted invalid digest: %v\n%s", err, output)
 	}
 }

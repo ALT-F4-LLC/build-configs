@@ -32,6 +32,13 @@ jobs:
           fetch-depth: 0
       - run: just check
         shell: bash .github/vorpal-shell.sh {0}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vorpal-lock-check
+          path: Vorpal.lock
+          if-no-files-found: warn
+          retention-days: 1
 {{- if .HasImage }}
 {{- range .ImageTargets }}
 
@@ -47,10 +54,44 @@ jobs:
     steps:
 {{ $.VorpalSetupStepForPlatform .BuildJob .System 6 }}
       - uses: actions/checkout@v7
-      - env:
-          SYSTEM: {{ .System }}
-        run: just package-image "$SYSTEM"
+      - run: just package-image
         shell: bash .github/vorpal-shell.sh {0}
+      - name: Verify native image architecture
+        env:
+          SYSTEM: {{ .System }}
+          IMAGE_ARTIFACT: {{ .ImageArtifact }}
+        run: |
+          set -euo pipefail
+          host_arch=$(uname -m)
+          daemon_arch=$(docker info --format '{{"{{"}}.Architecture{{"}}"}}')
+          case "$SYSTEM" in
+            x86_64-linux)
+              expected_host=x86_64
+              expected_image=linux/amd64
+              ;;
+            aarch64-linux)
+              expected_host=aarch64
+              expected_image=linux/arm64
+              ;;
+            *) printf 'unsupported image system: %s\n' "$SYSTEM" >&2; exit 1 ;;
+          esac
+          docker image load --input "dist/$IMAGE_ARTIFACT/image.tar"
+          image_arch=$(docker image inspect "$IMAGE_ARTIFACT:latest" --format '{{"{{"}}.Os{{"}}"}}/{{"{{"}}.Architecture{{"}}"}}')
+          printf 'host_arch=%s\ndocker_daemon_arch=%s\nimage_arch=%s\n' "$host_arch" "$daemon_arch" "$image_arch"
+          test "$host_arch" = "$expected_host"
+          test "$image_arch" = "$expected_image"
+          if [[ "$SYSTEM" == x86_64-linux ]]; then
+            case "$daemon_arch" in x86_64|amd64) ;; *) exit 1 ;; esac
+          else
+            case "$daemon_arch" in aarch64|arm64) ;; *) exit 1 ;; esac
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vorpal-lock-build-{{ .Arch }}
+          path: Vorpal.lock
+          if-no-files-found: warn
+          retention-days: 1
       - if: {{ $.PublishIf }}
         uses: actions/upload-artifact@v7
         with:
@@ -58,111 +99,29 @@ jobs:
           path: dist/{{ .ImageArtifact }}/image.tar
           if-no-files-found: error
           retention-days: 1
-
-  push-{{ .Arch }}:
-    if: {{ $.PublishJobIf }}
-{{- if $.Image.GithubEnvironment }}
-    environment: "{{ $.Image.GithubEnvironment }}"
 {{- end }}
-    needs: [build-{{ .Arch }}]
+{{ template "image-publishing-jobs" . }}
+{{- else }}
+
+  build:
+    if: {{ .ForkGuardedIf "" }}
+    needs: [check]
     permissions:
       contents: read
+{{- if .NeedsVorpalOIDCForJob "build" }}
       id-token: write
-    runs-on: {{ $.RunnerForPlatform .PushJob .System }}
+{{- end }}
+    runs-on: {{ .RunnerForJob "build" }}
     steps:
-{{ $.VorpalSetupStepForPlatform .PushJob .System 6 }}
+{{ .VorpalSetupStepForJob "build" 6 }}
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: image-{{ .Arch }}
-          path: dist/{{ .ImageArtifact }}
-      - name: Prepare Vorpal environment
-        run: just --version
-        shell: bash .github/vorpal-shell.sh {0}
-      - name: Validate image tag
-        run: bash .github/scripts/publish-image.sh validate
-      - uses: aws-actions/configure-aws-credentials@v6
-        with:
-          aws-region: {{ $.Image.Region }}
-          role-duration-seconds: 900
-          role-to-assume: {{ $.Image.RoleARN }}
-      - env:
-          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
-        uses: docker/login-action@v3
-        with:
-          logout: true
-          registry: {{ $.Registry }}
-      - env:
-          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
-          REGISTRY: {{ $.Registry }}
-          ARCH: {{ .Arch }}
-          IMAGE_ARTIFACT: {{ .ImageArtifact }}
-          PROMOTE_SINGLE: {{ if $.HasMultipleImageTargets }}false{{ else }}true{{ end }}
-        run: just push "$REGISTRY" "$ARCH" "$IMAGE_ARTIFACT" "$PROMOTE_SINGLE"
+      - run: just package-all
         shell: bash .github/vorpal-shell.sh {0}
       - if: always()
-        env:
-          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
-          REGISTRY: {{ $.Registry }}
-        run: docker logout "$REGISTRY"
-{{- if $.HasMultipleImageTargets }}
-      - uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7
         with:
-          name: image-digest-{{ .Arch }}
-          path: ${{"{{"}} runner.temp {{"}}"}}/digests/{{ .Arch }}
-          if-no-files-found: error
+          name: vorpal-lock-build
+          path: Vorpal.lock
+          if-no-files-found: warn
           retention-days: 1
-{{- end }}
-{{- end }}
-{{- if .HasMultipleImageTargets }}
-
-  merge:
-    if: {{ .PublishJobIf }}
-{{- if .Image.GithubEnvironment }}
-    environment: "{{ .Image.GithubEnvironment }}"
-{{- end }}
-    needs:
-{{- range .ImageTargets }}
-      - push-{{ .Arch }}
-{{- end }}
-    permissions:
-      contents: read
-      id-token: write
-    runs-on: {{ .RunnerForJob "merge" }}
-    steps:
-{{ .VorpalSetupStepForJob "merge" 6 }}
-      - uses: actions/checkout@v7
-      - name: Prepare Vorpal environment
-        run: just --version
-        shell: bash .github/vorpal-shell.sh {0}
-      - name: Validate image tag
-        run: bash .github/scripts/publish-image.sh validate
-      - uses: aws-actions/configure-aws-credentials@v6
-        with:
-          aws-region: {{ .Image.Region }}
-          role-duration-seconds: 900
-          role-to-assume: {{ .Image.RoleARN }}
-      - env:
-          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
-        uses: docker/login-action@v3
-        with:
-          logout: true
-          registry: {{ .Registry }}
-      - uses: docker/setup-buildx-action@v3
-      - uses: actions/download-artifact@v8
-        with:
-          path: ${{"{{"}} runner.temp {{"}}"}}/digests
-          pattern: image-digest-*
-          merge-multiple: true
-      - env:
-          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
-          REGISTRY: {{ .Registry }}
-        run: just merge-image "$REGISTRY"
-        shell: bash .github/vorpal-shell.sh {0}
-      - if: always()
-        env:
-          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
-          REGISTRY: {{ .Registry }}
-        run: docker logout "$REGISTRY"
-{{- end }}
 {{- end }}

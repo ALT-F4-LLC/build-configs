@@ -121,6 +121,10 @@ merge_image() {
   image="$registry/$repository"
   for arch in "$@"; do
     validate_arch "$arch"
+    if [[ ! -f "$digest_dir/$arch" ]]; then
+      printf 'missing %s image digest file: %s\n' "$arch" "$digest_dir/$arch" >&2
+      return 1
+    fi
     digest=$(cat "$digest_dir/$arch")
     if [[ ! "$digest" =~ $digest_pattern ]]; then
       printf 'invalid %s image digest: %s\n' "$arch" "$digest" >&2
@@ -213,6 +217,13 @@ jobs:
           fetch-depth: 0
       - run: just check
         shell: bash .github/vorpal-shell.sh {0}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vorpal-lock-check
+          path: Vorpal.lock
+          if-no-files-found: warn
+          retention-days: 1
 
   build-arm64:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -250,17 +261,52 @@ jobs:
           version: 0.6.0
 
       - uses: actions/checkout@v7
-      - env:
-          SYSTEM: aarch64-linux
-        run: just package-image "$SYSTEM"
+      - run: just package-image
         shell: bash .github/vorpal-shell.sh {0}
+      - name: Verify native image architecture
+        env:
+          SYSTEM: aarch64-linux
+          IMAGE_ARTIFACT: example-service-image
+        run: |
+          set -euo pipefail
+          host_arch=$(uname -m)
+          daemon_arch=$(docker info --format '{{.Architecture}}')
+          case "$SYSTEM" in
+            x86_64-linux)
+              expected_host=x86_64
+              expected_image=linux/amd64
+              ;;
+            aarch64-linux)
+              expected_host=aarch64
+              expected_image=linux/arm64
+              ;;
+            *) printf 'unsupported image system: %s\n' "$SYSTEM" >&2; exit 1 ;;
+          esac
+          docker image load --input "dist/$IMAGE_ARTIFACT/image.tar"
+          image_arch=$(docker image inspect "$IMAGE_ARTIFACT:latest" --format '{{.Os}}/{{.Architecture}}')
+          printf 'host_arch=%s\ndocker_daemon_arch=%s\nimage_arch=%s\n' "$host_arch" "$daemon_arch" "$image_arch"
+          test "$host_arch" = "$expected_host"
+          test "$image_arch" = "$expected_image"
+          if [[ "$SYSTEM" == x86_64-linux ]]; then
+            case "$daemon_arch" in x86_64|amd64) ;; *) exit 1 ;; esac
+          else
+            case "$daemon_arch" in aarch64|arm64) ;; *) exit 1 ;; esac
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vorpal-lock-build-arm64
+          path: Vorpal.lock
+          if-no-files-found: warn
+          retention-days: 1
       - if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
         uses: actions/upload-artifact@v7
         with:
           name: image-arm64
-          path: dist/example-service-image-arm64/image.tar
+          path: dist/example-service-image/image.tar
           if-no-files-found: error
           retention-days: 1
+
 
   push-arm64:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) }}
@@ -303,7 +349,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: image-arm64
-          path: dist/example-service-image-arm64
+          path: dist/example-service-image
       - name: Prepare Vorpal environment
         run: just --version
         shell: bash .github/vorpal-shell.sh {0}
@@ -324,7 +370,7 @@ jobs:
           DOCKER_CONFIG: ${{ runner.temp }}/docker
           REGISTRY: 677459762413.dkr.ecr.us-west-2.amazonaws.com
           ARCH: arm64
-          IMAGE_ARTIFACT: example-service-image-arm64
+          IMAGE_ARTIFACT: example-service-image
           PROMOTE_SINGLE: true
         run: just push "$REGISTRY" "$ARCH" "$IMAGE_ARTIFACT" "$PROMOTE_SINGLE"
         shell: bash .github/vorpal-shell.sh {0}
@@ -385,16 +431,23 @@ package name:
 
 package-all:
     just package "example-service"
-
-package-image system:
+package-image system="":
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{ system }}" in
+    target_system="{{ system }}"
+    if [ -z "$target_system" ]; then
+      case "$(uname -m)" in
+        x86_64) target_system=x86_64-linux ;;
+        aarch64|arm64) target_system=aarch64-linux ;;
+        *) printf 'unsupported host architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
+      esac
+    fi
+    case "$target_system" in
       x86_64-linux) arch=amd64 ;;
       aarch64-linux) arch=arm64 ;;
-      *) printf 'unsupported platform: %s\n' "{{ system }}" >&2; exit 1 ;;
+      *) printf 'unsupported platform: %s\n' "$target_system" >&2; exit 1 ;;
     esac
-    artifact='example-service-image-'"$arch"
+    artifact='example-service-image'
     output=$(vorpal build --path "$artifact")
     mkdir -p "dist/$artifact"
     install -m 0644 "$output/image.tar" "dist/$artifact/image.tar"
@@ -403,7 +456,7 @@ push registry arch artifact promote:
     bash .github/scripts/publish-image.sh push "{{ registry }}" "example/service" "{{ arch }}" "{{ artifact }}" "{{ promote }}"
 
 merge-image registry:
-    bash .github/scripts/publish-image.sh merge "{{ registry }}" "example/service" "{{ RUNNER_TEMP }}/digests" "arm64"
+    bash .github/scripts/publish-image.sh merge "{{ registry }}" "example/service" "${RUNNER_TEMP:?RUNNER_TEMP is not set}/digests" "arm64"
 -- out/src/vorpal.ts --
 // This file is generated by build-configs. Update it only through
 // build-configs.yaml, then regenerate with `build-configs generate`.
@@ -413,12 +466,17 @@ merge-image registry:
 import {
   ConfigContext,
   OciImage,
+  SYSTEMS,
   TypeScript,
   TypeScriptDevelopmentEnvironment,
+  getSystemStr,
 } from "@altf4llc/vorpal-sdk";
 
-const systems = ["x86_64-linux", "aarch64-linux"];
+type ImageTarget = { artifact: string; system: string };
+
+const systems = SYSTEMS;
 const shellArtifact = "example-service-shell";
+const imageArtifact = "example-service-image";
 const services = [
   "example-service",
 ];
@@ -429,8 +487,8 @@ const sourceIncludes = [
   "src",
   "tsconfig.json",
 ];
-const imageTargets = [
-  { artifact: "example-service-image-arm64", system: "aarch64-linux" },
+const imageTargets: ImageTarget[] = [
+  { artifact: "example-service-image", system: "aarch64-linux" },
 ];
 
 async function main(): Promise<void> {
@@ -451,26 +509,27 @@ async function main(): Promise<void> {
       .withEntrypoint(entrypoint)
       .withIncludes(sourceIncludes)
       .build(context);
-  } else {
-    const imageTarget = imageTargets.find((candidate) => candidate.artifact === target);
-    if (!imageTarget) {
-      throw new Error(`unknown artifact target: ${target}`);
+  } else if (target === imageArtifact) {
+    const system = getSystemStr(context.getSystem());
+    if (!imageTargets.some((candidate) => candidate.system === system)) {
+      throw new Error(`unsupported image system: ${system}`);
     }
 
-    const serviceArtifacts = [];
-    for (const service of services) {
-      serviceArtifacts.push(
-        await new TypeScript(service, [imageTarget.system])
+    const serviceArtifacts = await Promise.all(
+      services.map((service) =>
+        new TypeScript(service, [system])
           .withEntrypoint(entrypoint)
           .withIncludes(sourceIncludes)
           .build(context),
-      );
-    }
+      ),
+    );
     const rootfs = await context.fetchArtifactAlias("linux-vorpal:latest");
-    await new OciImage(target, rootfs)
-      .withAliases([`${target}:latest`])
+    await new OciImage(imageArtifact, rootfs)
+      .withAliases([`${imageArtifact}:latest`])
       .withArtifacts(serviceArtifacts)
       .build(context);
+  } else {
+    throw new Error(`unknown artifact target: ${target}`);
   }
 
   await context.run();

@@ -69,6 +69,10 @@ merge_image() {
   image="$registry/$repository"
   for arch in "$@"; do
     validate_arch "$arch"
+    if [[ ! -f "$digest_dir/$arch" ]]; then
+      printf 'missing %s image digest file: %s\n' "$arch" "$digest_dir/$arch" >&2
+      return 1
+    fi
     digest=$(cat "$digest_dir/$arch")
     if [[ ! "$digest" =~ $digest_pattern ]]; then
       printf 'invalid %s image digest: %s\n' "$arch" "$digest" >&2

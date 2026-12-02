@@ -60,6 +60,13 @@ jobs:
           fetch-depth: 0
       - run: just check
         shell: bash .github/vorpal-shell.sh {0}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vorpal-lock-check
+          path: Vorpal.lock
+          if-no-files-found: warn
+          retention-days: 1
 
   build-amd64:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -101,17 +108,138 @@ jobs:
           version: 0.6.0
 
       - uses: actions/checkout@v7
-      - env:
-          SYSTEM: x86_64-linux
-        run: just package-image "$SYSTEM"
+      - run: just package-image
         shell: bash .github/vorpal-shell.sh {0}
+      - name: Verify native image architecture
+        env:
+          SYSTEM: x86_64-linux
+          IMAGE_ARTIFACT: demo-image
+        run: |
+          set -euo pipefail
+          host_arch=$(uname -m)
+          daemon_arch=$(docker info --format '{{.Architecture}}')
+          case "$SYSTEM" in
+            x86_64-linux)
+              expected_host=x86_64
+              expected_image=linux/amd64
+              ;;
+            aarch64-linux)
+              expected_host=aarch64
+              expected_image=linux/arm64
+              ;;
+            *) printf 'unsupported image system: %s\n' "$SYSTEM" >&2; exit 1 ;;
+          esac
+          docker image load --input "dist/$IMAGE_ARTIFACT/image.tar"
+          image_arch=$(docker image inspect "$IMAGE_ARTIFACT:latest" --format '{{.Os}}/{{.Architecture}}')
+          printf 'host_arch=%s\ndocker_daemon_arch=%s\nimage_arch=%s\n' "$host_arch" "$daemon_arch" "$image_arch"
+          test "$host_arch" = "$expected_host"
+          test "$image_arch" = "$expected_image"
+          if [[ "$SYSTEM" == x86_64-linux ]]; then
+            case "$daemon_arch" in x86_64|amd64) ;; *) exit 1 ;; esac
+          else
+            case "$daemon_arch" in aarch64|arm64) ;; *) exit 1 ;; esac
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vorpal-lock-build-amd64
+          path: Vorpal.lock
+          if-no-files-found: warn
+          retention-days: 1
       - if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
         uses: actions/upload-artifact@v7
         with:
           name: image-amd64
-          path: dist/demo-image-amd64/image.tar
+          path: dist/demo-image/image.tar
           if-no-files-found: error
           retention-days: 1
+
+  build-arm64:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [check]
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest-arm64
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          audience: sts.amazonaws.com
+          aws-region: us-west-2
+          role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-demo-vorpal
+      - name: Install GitHub CLI
+        env:
+          GH_CLI_VERSION: 2.106.0
+          GH_CLI_SHA256_X64: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
+          GH_CLI_SHA256_ARM64: 5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64; expected_sha256="$GH_CLI_SHA256_X64" ;;
+            ARM64) arch=arm64; expected_sha256="$GH_CLI_SHA256_ARM64" ;;
+            *) echo "::error::Unsupported runner architecture: $RUNNER_ARCH"; exit 1 ;;
+          esac
+          archive="gh_${GH_CLI_VERSION}_linux_${arch}.tar.gz"
+          curl --fail --location --silent --show-error \
+            "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}" \
+            --output "$RUNNER_TEMP/$archive"
+          printf '%s  %s\n' "$expected_sha256" "$RUNNER_TEMP/$archive" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/gh-bin"
+          install -m 0755 "$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh" "$RUNNER_TEMP/gh-bin/gh"
+          echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
+      - uses: ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920
+        with:
+          registry-backend: s3
+          registry-backend-s3-bucket: altf4llc-vorpal-registry
+          version: 0.6.0
+
+      - uses: actions/checkout@v7
+      - run: just package-image
+        shell: bash .github/vorpal-shell.sh {0}
+      - name: Verify native image architecture
+        env:
+          SYSTEM: aarch64-linux
+          IMAGE_ARTIFACT: demo-image
+        run: |
+          set -euo pipefail
+          host_arch=$(uname -m)
+          daemon_arch=$(docker info --format '{{.Architecture}}')
+          case "$SYSTEM" in
+            x86_64-linux)
+              expected_host=x86_64
+              expected_image=linux/amd64
+              ;;
+            aarch64-linux)
+              expected_host=aarch64
+              expected_image=linux/arm64
+              ;;
+            *) printf 'unsupported image system: %s\n' "$SYSTEM" >&2; exit 1 ;;
+          esac
+          docker image load --input "dist/$IMAGE_ARTIFACT/image.tar"
+          image_arch=$(docker image inspect "$IMAGE_ARTIFACT:latest" --format '{{.Os}}/{{.Architecture}}')
+          printf 'host_arch=%s\ndocker_daemon_arch=%s\nimage_arch=%s\n' "$host_arch" "$daemon_arch" "$image_arch"
+          test "$host_arch" = "$expected_host"
+          test "$image_arch" = "$expected_image"
+          if [[ "$SYSTEM" == x86_64-linux ]]; then
+            case "$daemon_arch" in x86_64|amd64) ;; *) exit 1 ;; esac
+          else
+            case "$daemon_arch" in aarch64|arm64) ;; *) exit 1 ;; esac
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vorpal-lock-build-arm64
+          path: Vorpal.lock
+          if-no-files-found: warn
+          retention-days: 1
+      - if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-arm64
+          path: dist/demo-image/image.tar
+          if-no-files-found: error
+          retention-days: 1
+
 
   push-amd64:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) }}
@@ -156,7 +284,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: image-amd64
-          path: dist/demo-image-amd64
+          path: dist/demo-image
       - name: Prepare Vorpal environment
         run: just --version
         shell: bash .github/vorpal-shell.sh {0}
@@ -177,7 +305,7 @@ jobs:
           DOCKER_CONFIG: ${{ runner.temp }}/docker
           REGISTRY: 677459762413.dkr.ecr.us-west-2.amazonaws.com
           ARCH: amd64
-          IMAGE_ARTIFACT: demo-image-amd64
+          IMAGE_ARTIFACT: demo-image
           PROMOTE_SINGLE: false
         run: just push "$REGISTRY" "$ARCH" "$IMAGE_ARTIFACT" "$PROMOTE_SINGLE"
         shell: bash .github/vorpal-shell.sh {0}
@@ -190,58 +318,6 @@ jobs:
         with:
           name: image-digest-amd64
           path: ${{ runner.temp }}/digests/amd64
-          if-no-files-found: error
-          retention-days: 1
-
-  build-arm64:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    needs: [check]
-    permissions:
-      contents: read
-      id-token: write
-    runs-on: ubuntu-latest-arm64
-    steps:
-      - uses: aws-actions/configure-aws-credentials@v6
-        with:
-          audience: sts.amazonaws.com
-          aws-region: us-west-2
-          role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-demo-vorpal
-      - name: Install GitHub CLI
-        env:
-          GH_CLI_VERSION: 2.106.0
-          GH_CLI_SHA256_X64: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
-          GH_CLI_SHA256_ARM64: 5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
-        run: |
-          case "$RUNNER_ARCH" in
-            X64) arch=amd64; expected_sha256="$GH_CLI_SHA256_X64" ;;
-            ARM64) arch=arm64; expected_sha256="$GH_CLI_SHA256_ARM64" ;;
-            *) echo "::error::Unsupported runner architecture: $RUNNER_ARCH"; exit 1 ;;
-          esac
-          archive="gh_${GH_CLI_VERSION}_linux_${arch}.tar.gz"
-          curl --fail --location --silent --show-error \
-            "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}" \
-            --output "$RUNNER_TEMP/$archive"
-          printf '%s  %s\n' "$expected_sha256" "$RUNNER_TEMP/$archive" | sha256sum --check -
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-          mkdir -p "$RUNNER_TEMP/gh-bin"
-          install -m 0755 "$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh" "$RUNNER_TEMP/gh-bin/gh"
-          echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
-      - uses: ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920
-        with:
-          registry-backend: s3
-          registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
-
-      - uses: actions/checkout@v7
-      - env:
-          SYSTEM: aarch64-linux
-        run: just package-image "$SYSTEM"
-        shell: bash .github/vorpal-shell.sh {0}
-      - if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: image-arm64
-          path: dist/demo-image-arm64/image.tar
           if-no-files-found: error
           retention-days: 1
 
@@ -288,7 +364,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: image-arm64
-          path: dist/demo-image-arm64
+          path: dist/demo-image
       - name: Prepare Vorpal environment
         run: just --version
         shell: bash .github/vorpal-shell.sh {0}
@@ -309,7 +385,7 @@ jobs:
           DOCKER_CONFIG: ${{ runner.temp }}/docker
           REGISTRY: 677459762413.dkr.ecr.us-west-2.amazonaws.com
           ARCH: arm64
-          IMAGE_ARTIFACT: demo-image-arm64
+          IMAGE_ARTIFACT: demo-image
           PROMOTE_SINGLE: false
         run: just push "$REGISTRY" "$ARCH" "$IMAGE_ARTIFACT" "$PROMOTE_SINGLE"
         shell: bash .github/vorpal-shell.sh {0}

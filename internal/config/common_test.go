@@ -63,8 +63,9 @@ func TestRenderMapsListEveryFileOnceFromItsOwningSet(t *testing.T) {
 			template: TypeScriptServiceName,
 			rm:       NewTypeScriptServiceConfig(name).renderMap(),
 			owners: map[*template.Template][]string{
-				templates.AllCommonTemplates:    {".github/renovate.json"},
-				templates.VorpalCommonTemplates: vorpal,
+				templates.AllCommonTemplates:      {".github/renovate.json"},
+				templates.VorpalCommonTemplates:   vorpal,
+				templates.ImagePublisherTemplates: {".github/scripts/publish-image.sh"},
 			},
 		},
 		{
