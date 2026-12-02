@@ -234,14 +234,6 @@ func TestGoLambdaLayerValidation(t *testing.T) {
 			},
 		},
 		{
-			name: "source allowlist omits package",
-			want: "vorpal.includes",
-			mutate: func(c *GoLambdaConfig) {
-				c.Layer.Source = "internal/layer"
-				c.Vorpal.Includes = []string{"cmd", "go.mod", "go.sum"}
-			},
-		},
-		{
 			name: "AWS CLI excluded",
 			want: "requires awscli2",
 			mutate: func(c *GoLambdaConfig) {
@@ -647,8 +639,11 @@ func TestGoLambdaLayerIncludesTreatDoubleStarLiterally(t *testing.T) {
 	cfg := goLambdaLayerExampleConfig(t)
 	cfg.Layer.Source = "internal/layer"
 	for _, include := range []string{"**", "internal/layer/**"} {
-		if err := cfg.Layer.validateIncludes([]string{include, "go.mod", "go.sum"}); err == nil || !strings.Contains(err.Error(), "vorpal.includes") {
-			t.Fatalf("validateIncludes error = %v, want an error for the literal include %q", err, include)
+		if goLambdaLayerPathIncluded([]string{include}, "internal/layer/main.go") || goLambdaLayerPathIncluded([]string{include}, "go.mod") {
+			t.Fatalf("literal include %q unexpectedly matched a Go file", include)
+		}
+		if err := cfg.Layer.validateIncludes([]string{include, "go.mod", "go.sum"}); err != nil {
+			t.Fatalf("source completeness cannot be inferred from literal include %q: %v", include, err)
 		}
 	}
 }
@@ -661,5 +656,21 @@ func TestGoLambdaLayerIncludesUseLiteralSubstrings(t *testing.T) {
 	}
 	if err := cfg.Layer.validateIncludes([]string{"internal/layer", "./go.mod", "go.sum"}); err == nil || !strings.Contains(err.Error(), "go.mod") {
 		t.Fatalf("validateIncludes error = %v, want an error for unmatched literal ./go.mod", err)
+	}
+}
+
+func TestGoLambdaLayerIncludesAcceptSourceFilenameSubstrings(t *testing.T) {
+	cfg := goLambdaLayerExampleConfig(t)
+	cfg.Layer.Source = "internal/layer"
+	for _, includes := range [][]string{
+		{"go"},
+		{".go", "go.mod", "go.sum"},
+	} {
+		if err := cfg.Layer.validateIncludes(includes); err != nil {
+			t.Errorf("source files selected by %q were rejected: %v", includes, err)
+		}
+	}
+	if err := cfg.Layer.validateIncludes([]string{"cmd", "go.mod", "go.sum"}); err != nil {
+		t.Fatalf("source coverage cannot be inferred without package files: %v", err)
 	}
 }

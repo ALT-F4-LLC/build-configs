@@ -124,24 +124,12 @@ func (l GoLambdaLayerConfig) validateIncludes(includes []string) error {
 	if len(includes) == 0 {
 		return nil
 	}
-	if l.Source != "." && !goLambdaLayerSourceIncluded(includes, l.Source) {
-		return fmt.Errorf("vorpal.includes must include layer.source %q and the Go module files when layer is configured; missing %q", l.Source, l.Source)
-	}
 	for _, required := range []string{"go.mod", "go.sum"} {
 		if !goLambdaLayerPathIncluded(includes, required) {
-			return fmt.Errorf("vorpal.includes must include layer.source %q and the Go module files when layer is configured; missing %q", l.Source, required)
+			return fmt.Errorf("vorpal.includes must include the Go module files when layer is configured; missing %q", required)
 		}
 	}
 	return nil
-}
-
-func goLambdaLayerSourceIncluded(includes []string, source string) bool {
-	for _, include := range includes {
-		if include == "." || strings.Contains(source, include) || (!strings.ContainsAny(include, "*?[]") && strings.HasPrefix(include, source+"/")) {
-			return true
-		}
-	}
-	return false
 }
 
 func goLambdaLayerPathIncluded(includes []string, required string) bool {

@@ -487,6 +487,11 @@ The layer build explicitly targets `x86_64-linux` (Go `linux/amd64`) with
 test and package only; a separate OIDC job publishes the layer only on pushes
 to `main`, using the configured role and region.
 
+For a configured layer, `vorpal.includes` must match `go.mod` and `go.sum`.
+The validator cannot infer every file a source package compiles or embeds from
+`layer.source`; include those files yourself. A missing file will fail the Go
+build. Vorpal matches includes as literal path substrings, not globs.
+
 When onboarding a consumer, add `github.com/ALT-F4-LLC/vorpal/sdk/go` at the
 version used by the generated template, plus the consumer's required Go/AWS
 SDK modules, to that repository's own `go.mod` and `go.sum`. Copy only
@@ -610,7 +615,7 @@ top-level `.env`, `.direnv` and `.claude`. Vorpal ignores `.gitignore` and
 uploads the source to the registry. Excludes match whole path components from
 the project root, not globs, so `.env.local` and a nested `cmd/api/.env`
 still go in. Every other path stays in the source by
-default. `vorpal.includes` narrows every lambda and service source to the
+default. `vorpal.includes` narrows every lambda, service and layer source to the
 listed paths, relative to the project root, and the excludes still apply:
 
 ```yaml
@@ -623,11 +628,12 @@ parameters:
       - go.sum
 ```
 
-The list applies to every lambda and service alike. Vorpal matches each entry
-as a path prefix, so `cmd` covers everything under `cmd/`; write entries
-without a leading `./`. The list must cover every path the Go build compiles
-or embeds, including the OpenAPI client output (`pkg/client` by default) and
-files `generate` writes. `vorpal.includes` does not change the
+The list applies to every lambda, service and layer alike. Vorpal matches each
+entry as a literal substring of the file path, not as a glob; `cmd` matches
+files under `cmd/`, but can also match unrelated paths containing `cmd`.
+Write entries without a leading `./`. The list must cover every path the Go
+build compiles or embeds, including the OpenAPI client output (`pkg/client` by
+default) and files `generate` writes. `vorpal.includes` does not change the
 `[source] includes` list in `Vorpal.toml`, which scopes the Vorpal program
 itself.
 
