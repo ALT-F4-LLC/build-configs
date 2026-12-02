@@ -832,6 +832,91 @@ The generated `cmd/vorpal/main.go` needs the Vorpal Go SDK at or after
 or later for a build that attaches the private module credential, as
 `go-lambda` does.
 
+### `typescript-service`
+
+`typescript-service` builds Bun/TypeScript services with the Vorpal TypeScript
+SDK and packages them into `OciImage` artifacts; it does not use a Dockerfile.
+The consumer must provide `@altf4llc/vorpal-sdk` 0.6.0 in `dependencies`, and
+TypeScript 7.0.2 and `@types/bun` 1.4.4 in `devDependencies` in its own
+`package.json`. The generated program is typechecked against SDK 0.6.0 under a
+strict TypeScript configuration. The ARM64 proof pins these versions. The
+consumer owns `package.json`, `bun.lock`, `tsconfig.json` and service source;
+the template does not generate a package manifest or application lock.
+See [`examples/typescript-service`](./examples/typescript-service/build-configs.yaml).
+
+Parameters are `services` (defaults to `[<name>]` and uses the go-service
+validated-name rules), `entrypoint` (defaults to `src/main.ts`), optional
+`entrypoints` (a service-name-to-relative-TypeScript-path map), and `image`.
+Each `entrypoints` key must occur in `services`; values follow the `entrypoint`
+path rules, omitted services use `entrypoint`, and resolved entrypoints must be
+unique across `services`. Entry points must be inside a directory such as
+`src/`; the generated `src/vorpal.ts` path is reserved. `image` accepts:
+`repository` (ECR path without the registry hostname), required `roleArn`,
+`account` (defaults to `677459762413`), `region` (defaults to `us-west-2`),
+`rootfs` (defaults to `linux-vorpal:latest`), `platforms` (defaults to
+`[x86_64-linux, aarch64-linux]`), and optional `githubEnvironment`. The
+development environment and service artifacts retain the TypeScript SDK's
+supported Linux and Darwin host systems; OCI images are built only for the two
+Linux systems. Repository runner overrides apply before visibility defaults;
+per-job overrides win over both. When `image.repository` is absent, CI still
+runs `check` and a `build` job that packages all configured services.
+
+The generated recipes include `install`, `lint`, `typecheck`, `test`,
+`secret-scan`, `doc-validate`, `check`, `build`, `package` and `package-all`.
+`check` and `build <service>` depend on `install`, which runs
+`bun install --frozen-lockfile`.
+With `image.repository`, they also include `package-image`, `push` and
+`merge-image`; CI builds natively for each selected architecture, publishes
+`<tag>-amd64` / `<tag>-arm64`, and merges the exact digests produced by that
+run. A single platform promotes its digest to the unqualified tag without a
+merge. Without `image.repository`, CI still runs `check` and `build` (which
+packages all services), with no image publication jobs or recipes. Same-ref
+publication is serialized without cancelling an in-flight run. `main` uses
+the first seven characters of `GITHUB_SHA`; a release tag uses the unchanged
+Git tag. Docker-invalid tags are rejected; release tags ending in `-amd64` or
+`-arm64` are also rejected because those suffixes are reserved for architecture
+tags. Tags must be at most 122 characters so the architecture suffix fits the
+128-character Docker limit.
+
+The template creates neither the ECR repository nor the IAM role. Quote
+`image.account` in YAML so it remains a string.
+
+The ECR role trust policy should allow main and release tags as alternatives
+in one `StringLike` list, not as simultaneous conditions on `sub`. For
+example:
+
+```json
+{
+  "Condition": {
+    "StringEquals": {
+      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+    },
+    "StringLike": {
+      "token.actions.githubusercontent.com:sub": [
+        "repo:ALT-F4-LLC/agentic-mcp-services:ref:refs/heads/main",
+        "repo:ALT-F4-LLC/agentic-mcp-services:ref:refs/tags/*"
+      ]
+    }
+  }
+}
+```
+
+Only `push` and `merge` on main/tag
+pushes receive the ECR role and `id-token: write`; PRs never assume it. Public
+hosted `check`/`build` retain go-service's registry-only Vorpal OIDC. Private
+ARC `check`/`build` use Pod Identity and request no GitHub OIDC. With
+`githubEnvironment`, the OIDC subject becomes
+`repo:<owner>/<repo>:environment:<name>` instead of the ref subject; the trust
+policy must match `repo:<owner>/<repo>:environment:<name>` instead of the ref
+subjects shown above, and the environment should restrict deployment branches.
+
+The template does not generate `Vorpal.lock`: copy a compatible lock into the
+consumer repository and let CI produce the authoritative lock; never generate
+it locally. CI uploads distinct `vorpal-lock-check`, `vorpal-lock-build-<arch>`
+and, when image publishing is disabled, `vorpal-lock-build` artifacts so a
+trusted run can supply the authoritative updated lock. The consumer also owns
+its package manifest, Bun lock and tsconfig.
+
 ### `typescript-frontend`
 
 `typescript-frontend` scaffolds a static TypeScript frontend built with bun,

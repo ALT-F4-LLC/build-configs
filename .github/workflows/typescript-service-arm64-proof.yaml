@@ -1,0 +1,101 @@
+name: typescript-service-generated-image-proof
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/typescript-service-arm64-proof.yaml
+      - examples/typescript-service-arm64-proof/**
+      - cmd/build-configs/**
+      - go.mod
+      - go.sum
+      - internal/config/**
+      - internal/templates/templates.go
+      - internal/templates/templates/typescript-service/**
+      - internal/templates/templates/common/image-publishing/**
+      - internal/templates/templates/common/vorpal/**
+
+jobs:
+  package-image:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            arch: amd64
+            runner: ubuntu-latest
+          - system: aarch64-linux
+            arch: arm64
+            runner: ubuntu-latest-arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Generate TypeScript-service template output
+        run: go run ../../cmd/build-configs generate
+        working-directory: examples/typescript-service-arm64-proof
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          audience: sts.amazonaws.com
+          aws-region: us-west-2
+          role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-build-configs-vorpal
+      - uses: ALT-F4-LLC/setup-vorpal-action@0.2.1
+        with:
+          registry-backend: s3
+          registry-backend-s3-bucket: altf4llc-vorpal-registry
+          version: 0.6.0
+      - name: Check generated example from a clean checkout
+        run: just check
+        shell: bash .github/vorpal-shell.sh {0}
+        working-directory: examples/typescript-service-arm64-proof
+      - name: Verify generated recipes parse
+        run: |
+          just --list
+          just --dry-run merge-image 000000000000.dkr.ecr.us-west-2.amazonaws.com
+        shell: bash .github/vorpal-shell.sh {0}
+        working-directory: examples/typescript-service-arm64-proof
+      - name: Verify runner and Docker daemon architecture
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          set -euo pipefail
+          host_arch=$(uname -m)
+          daemon_arch=$(docker info --format '{{.Architecture}}')
+          printf 'host_arch=%s\ndocker_daemon_arch=%s\n' "$host_arch" "$daemon_arch"
+          case "$SYSTEM" in
+            x86_64-linux) test "$host_arch" = x86_64; case "$daemon_arch" in x86_64|amd64) ;; *) exit 1 ;; esac ;;
+            aarch64-linux) test "$host_arch" = aarch64; case "$daemon_arch" in aarch64|arm64) ;; *) exit 1 ;; esac ;;
+            *) printf 'unexpected system: %s\n' "$SYSTEM" >&2; exit 1 ;;
+          esac
+      - name: Package image using generated recipe and program
+        run: just package-image
+        shell: bash .github/vorpal-shell.sh {0}
+        working-directory: examples/typescript-service-arm64-proof
+      - name: Inspect native image architecture
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          set -euo pipefail
+          image_ref=typescript-service-arm64-proof-image:latest
+          docker image load --input examples/typescript-service-arm64-proof/dist/typescript-service-arm64-proof-image/image.tar
+          image_arch=$(docker image inspect "$image_ref" --format '{{.Os}}/{{.Architecture}}')
+          printf 'docker image inspect %s: %s\n' "$image_ref" "$image_arch"
+          if [[ "$SYSTEM" == x86_64-linux ]]; then
+            test "$image_arch" = linux/amd64
+          else
+            test "$image_arch" = linux/arm64
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: typescript-service-proof-vorpal-lock-${{ matrix.arch }}
+          path: examples/typescript-service-arm64-proof/Vorpal.lock
+          if-no-files-found: warn
+          retention-days: 1

@@ -17,7 +17,7 @@ func TestPublicVisibilityWorkflowSnapshot(t *testing.T) {
 				t.Fatalf("resolve golden path: %v", err)
 			}
 
-			visibilityRender(t, Config{Name: "demo", Template: tc.template, Visibility: VisibilityPublic}, tc.workflow)
+			visibilityRender(t, publicVisibilityConfig(tc.template), tc.workflow)
 
 			got, err := os.ReadFile(tc.workflow) //nolint:gosec // reads a file the test rendered into its own temp dir
 			if err != nil {

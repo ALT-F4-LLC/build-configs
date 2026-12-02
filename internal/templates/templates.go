@@ -44,6 +44,12 @@ var (
 	//go:embed all:templates/typescript-frontend/*
 	typeScriptFrontendFS embed.FS
 
+	//go:embed all:templates/typescript-service/*
+	typeScriptServiceFS embed.FS
+
+	//go:embed all:templates/common/image-publishing/*
+	imagePublishingFS embed.FS
+
 	AllCommonTemplates          *template.Template
 	GoCommonTemplates           *template.Template
 	TerraformCommonTemplates    *template.Template
@@ -55,6 +61,8 @@ var (
 	TerraformTemplates          *template.Template
 	TerraformModuleTemplates    *template.Template
 	TypeScriptFrontendTemplates *template.Template
+	TypeScriptServiceTemplates  *template.Template
+	ImagePublisherTemplates     *template.Template
 )
 
 // RenderMap maps a template set to the filenames* that should be written.
@@ -74,6 +82,9 @@ func init() {
 	TerraformTemplates = template.Must(template.ParseFS(terraformFS, "templates/terraform/*"))
 	TerraformModuleTemplates = template.Must(template.ParseFS(terraformModuleFS, "templates/terraform-module/*"))
 	TypeScriptFrontendTemplates = template.Must(template.ParseFS(typeScriptFrontendFS, "templates/typescript-frontend/*"))
+	TypeScriptServiceTemplates = template.Must(template.ParseFS(typeScriptServiceFS, "templates/typescript-service/*"))
+	ImagePublisherTemplates = template.Must(template.ParseFS(imagePublishingFS, "templates/common/image-publishing/*"))
+	TypeScriptServiceTemplates = template.Must(TypeScriptServiceTemplates.ParseFS(imagePublishingFS, "templates/common/image-publishing/*.tmpl"))
 }
 
 func RenderTemplates(in RenderMap, context any) (map[string]string, error) {

@@ -1,0 +1,18 @@
+name: agentic-mcp-services
+template: typescript-service
+visibility: private
+parameters:
+  services:
+    - agent-mcp
+  entrypoint: src/main.ts
+  image:
+    repository: altf4llc/agentic-mcp-services
+    roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-agentic-mcp-services
+    account: "677459762413"
+    region: us-west-2
+    rootfs: linux-vorpal:latest
+    # Optional; set only when the role trust policy uses this environment subject.
+    # githubEnvironment: production
+    platforms:
+      - x86_64-linux
+      - aarch64-linux

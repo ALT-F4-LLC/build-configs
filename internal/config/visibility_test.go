@@ -22,6 +22,7 @@ var visibilityTemplates = []struct {
 	{TerraformName, ".github/workflows/terraform.yaml"},
 	{"terraform-module", ".github/workflows/terraform.yaml"},
 	{TypeScriptFrontendName, ".github/workflows/ci.yaml"},
+	{TypeScriptServiceName, ".github/workflows/ci.yaml"},
 }
 
 type visibilityStep struct {
@@ -33,13 +34,17 @@ type visibilityStep struct {
 }
 
 type visibilityJob struct {
+	If          string            `yaml:"if"`
+	Needs       any               `yaml:"needs"`
+	Environment any               `yaml:"environment"`
 	Permissions map[string]string `yaml:"permissions"`
 	RunsOn      string            `yaml:"runs-on"`
 	Steps       []visibilityStep  `yaml:"steps"`
 }
 
 type visibilityWorkflow struct {
-	Jobs map[string]visibilityJob `yaml:"jobs"`
+	Jobs        map[string]visibilityJob `yaml:"jobs"`
+	Concurrency any                      `yaml:"concurrency"`
 }
 
 // visibilityRender renders template in a temp dir and parses its workflow.
@@ -85,6 +90,17 @@ func publicVisibilityTemplates() []struct {
 		}
 	}
 	return out
+}
+
+func publicVisibilityConfig(template string) Config {
+	cfg := Config{Name: "demo", Template: template, Visibility: VisibilityPublic}
+	if template == TypeScriptServiceName {
+		cfg.Parameters = map[string]any{"image": map[string]any{
+			"repository": "demo/service",
+			"roleArn":    typeScriptServicePublishRole,
+		}}
+	}
+	return cfg
 }
 
 const (
@@ -258,11 +274,15 @@ func TestRunnerOverridePrecedenceAcrossTemplates(t *testing.T) {
 func TestPublicVisibilityUsesHostedRunnerWithVorpalSetupOnEveryTemplate(t *testing.T) {
 	for _, tc := range publicVisibilityTemplates() {
 		t.Run(tc.template, func(t *testing.T) {
-			wf := visibilityRender(t, Config{Name: "demo", Template: tc.template, Visibility: VisibilityPublic}, tc.workflow)
+			wf := visibilityRender(t, publicVisibilityConfig(tc.template), tc.workflow)
 
 			for name, job := range wf.Jobs {
-				if job.RunsOn != "ubuntu-latest" {
-					t.Errorf("job %s runs-on = %q, want ubuntu-latest", name, job.RunsOn)
+				wantRunner := PublicRunner
+				if tc.template == TypeScriptServiceName && (name == "build-arm64" || name == "push-arm64") {
+					wantRunner = PublicARM64Runner
+				}
+				if job.RunsOn != wantRunner {
+					t.Errorf("job %s runs-on = %q, want %s", name, job.RunsOn, wantRunner)
 				}
 				assertVorpalSetup(t, name, job)
 			}

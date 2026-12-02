@@ -1,0 +1,570 @@
+package config
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const typeScriptServicePublishRole = "arn:aws:iam::677459762413:role/altf4llc-gha-agentic-mcp-services"
+
+func typeScriptServiceImageConfig() TypeScriptServiceConfig {
+	cfg := NewTypeScriptServiceConfig(Config{Name: "agentic-mcp-services", Template: TypeScriptServiceName})
+	cfg.Services = []string{"agent-mcp"}
+	cfg.Image.Repository = "agentic-mcp-services/agent-mcp"
+	cfg.Image.RoleARN = typeScriptServicePublishRole
+	return cfg
+}
+
+func typeScriptServiceRender(t *testing.T, cfg TypeScriptServiceConfig) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	if err := cfg.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+}
+
+func TestTypeScriptServiceDefaultsAndConfigLoad(t *testing.T) {
+	cfg := NewTypeScriptServiceConfig(Config{Name: "agentic-mcp-services", Template: TypeScriptServiceName})
+	if !slices.Equal(cfg.Services, []string{"agentic-mcp-services"}) {
+		t.Errorf("services = %q, want [name]", cfg.Services)
+	}
+	if cfg.Entrypoint != "src/main.ts" {
+		t.Errorf("entrypoint = %q, want src/main.ts", cfg.Entrypoint)
+	}
+	if cfg.Image.Rootfs != typeScriptServiceDefaultRootfs {
+		t.Errorf("image.rootfs = %q, want %q", cfg.Image.Rootfs, typeScriptServiceDefaultRootfs)
+	}
+	if !slices.Equal(cfg.Image.Platforms, []string{"x86_64-linux", "aarch64-linux"}) {
+		t.Errorf("image.platforms = %q, want both Linux systems", cfg.Image.Platforms)
+	}
+	if cfg.Image.Account != DefaultAccount || cfg.Image.Region != DefaultRegion {
+		t.Errorf("image defaults = %s/%s, want %s/%s", cfg.Image.Account, cfg.Image.Region, DefaultAccount, DefaultRegion)
+	}
+
+	t.Chdir(t.TempDir())
+	contents := `name: agentic-mcp-services
+template: typescript-service
+parameters:
+  services: [agent-mcp]
+  entrypoint: src/main.ts
+  entrypoints:
+    agent-mcp: src/agent-mcp.ts
+  image:
+    repository: agentic-mcp-services/agent-mcp
+    roleArn: arn:aws:iam::677459762413:role/agentic-mcp-services-publish
+`
+	if err := os.WriteFile("build-configs.yaml", []byte(contents), 0o600); err != nil {
+		t.Fatalf("write build-configs.yaml: %v", err)
+	}
+	loaded, err := New("build-configs.yaml")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	templater, err := loaded.GetTemplater()
+	if err != nil {
+		t.Fatalf("GetTemplater: %v", err)
+	}
+	service, ok := templater.(TypeScriptServiceConfig)
+	if !ok {
+		t.Fatalf("templater is %T, want TypeScriptServiceConfig", templater)
+	}
+	if !slices.Equal(service.Services, []string{"agent-mcp"}) || service.Entrypoint != "src/main.ts" || service.Entrypoints["agent-mcp"] != "src/agent-mcp.ts" {
+		t.Errorf("loaded services/entrypoints = %q/%q/%q", service.Services, service.Entrypoint, service.Entrypoints["agent-mcp"])
+	}
+	if !slices.Equal(service.Image.Platforms, []string{"x86_64-linux", "aarch64-linux"}) {
+		t.Errorf("omitted platforms = %q, want both native targets", service.Image.Platforms)
+	}
+}
+
+func TestTypeScriptServiceEntrypointsArePerService(t *testing.T) {
+	cfg := NewTypeScriptServiceConfig(Config{Name: "demo", Template: TypeScriptServiceName})
+	cfg.Services = []string{"api", "constructor"}
+	cfg.Entrypoints = map[string]string{"api": "api/main.ts"}
+	if err := cfg.validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if got := cfg.entrypointForService("api"); got != "api/main.ts" {
+		t.Errorf("api entrypoint = %q, want api/main.ts", got)
+	}
+	if got := cfg.entrypointForService("constructor"); got != "src/main.ts" {
+		t.Errorf("constructor fallback entrypoint = %q, want src/main.ts", got)
+	}
+	if !slices.Contains(cfg.SourceIncludes(), "api") {
+		t.Errorf("source includes %q omit api entrypoint directory", cfg.SourceIncludes())
+	}
+
+	typeScriptServiceRender(t, cfg)
+	program, err := os.ReadFile("src/vorpal.ts")
+	if err != nil {
+		t.Fatalf("read generated program: %v", err)
+	}
+	for _, want := range []string{
+		`"api": "api/main.ts"`,
+		"entrypointForService(target)",
+		"entrypointForService(service)",
+		"Object.hasOwn(entrypoints, service) ? entrypoints[service] : undefined",
+	} {
+		if !strings.Contains(string(program), want) {
+			t.Errorf("generated program omits %q", want)
+		}
+	}
+
+	programText := string(program)
+	resolverStart := strings.Index(programText, "const entrypoint = ")
+	resolverEnd := strings.Index(programText, "const sourceIncludes = ")
+	if resolverStart < 0 || resolverEnd < resolverStart {
+		t.Fatal("generated program does not contain the entrypoint resolver")
+	}
+	resolver := programText[resolverStart:resolverEnd] + `
+console.log(JSON.stringify([
+  entrypointForService("constructor"),
+  entrypointForService("api"),
+]));
+`
+	resolverPath := filepath.Join(t.TempDir(), "entrypoint-resolver.ts")
+	if err := os.WriteFile(resolverPath, []byte(resolver), 0o600); err != nil { //nolint:gosec // Test-local output path is under t.TempDir.
+		t.Fatalf("write rendered resolver: %v", err)
+	}
+	cmd := exec.Command("bun", resolverPath) //nolint:gosec // Executes the temporary resolver generated by this test.
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("evaluate rendered resolver: %v\n%s", err, output)
+	}
+	if got, want := strings.TrimSpace(string(output)), `["src/main.ts","api/main.ts"]`; got != want {
+		t.Errorf("rendered resolver output = %s, want %s", got, want)
+	}
+
+	justfile, err := os.ReadFile("justfile")
+	if err != nil {
+		t.Fatalf("read generated justfile: %v", err)
+	}
+	for _, want := range []string{
+		`"api") entrypoint="api/main.ts" ;;`,
+		`bun build --compile "$entrypoint" --outfile "dist/$service/$service"`,
+	} {
+		if !strings.Contains(string(justfile), want) {
+			t.Errorf("generated justfile omits %q", want)
+		}
+	}
+}
+
+func TestTypeScriptServiceJustRecipesInstallAndPackageNatively(t *testing.T) {
+	typeScriptServiceRender(t, typeScriptServiceImageConfig())
+	justfile, err := os.ReadFile("justfile")
+	if err != nil {
+		t.Fatalf("read generated justfile: %v", err)
+	}
+	contents := string(justfile)
+	for _, want := range []string{
+		"check: install lint typecheck",
+		"build service: install",
+		"package-image:",
+		"rumdl check --no-cache --deny-config-warnings --exclude \"node_modules\" .",
+	} {
+		if !strings.Contains(contents, want) {
+			t.Errorf("generated justfile omits %q", want)
+		}
+	}
+	for _, unwanted := range []string{"package-image system=", "target_system", "arch="} {
+		if strings.Contains(contents, unwanted) {
+			t.Errorf("generated justfile unexpectedly contains %q", unwanted)
+		}
+	}
+}
+
+func TestTypeScriptServiceRunnerDefaultsAndOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		visibility string
+		system     string
+		want       string
+	}{
+		{"private amd64", VisibilityPrivate, "x86_64-linux", PrivateKubernetesRunner},
+		{"private arm64", VisibilityPrivate, "aarch64-linux", PrivateKubernetesARM64Runner},
+		{"public amd64", VisibilityPublic, "x86_64-linux", PublicRunner},
+		{"public arm64", VisibilityPublic, "aarch64-linux", PublicARM64Runner},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewTypeScriptServiceConfig(Config{Name: "demo", Visibility: tc.visibility})
+			wantJobRunner := PrivateKubernetesRunner
+			if tc.visibility == VisibilityPublic {
+				wantJobRunner = PublicRunner
+			}
+			for _, job := range []string{"check", "build", "merge"} {
+				if got := cfg.RunnerForJob(job); got != wantJobRunner {
+					t.Errorf("RunnerForJob(%s) = %q, want %q", job, got, wantJobRunner)
+				}
+			}
+			if got := cfg.RunnerForPlatform("build-"+tc.system, tc.system); got != tc.want {
+				t.Errorf("RunnerForPlatform = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	cfg := NewTypeScriptServiceConfig(Config{Name: "demo", Visibility: VisibilityPublic})
+	cfg.GitHub.RunsOn = "custom-runner"
+	if got := cfg.RunnerForPlatform("build-arm64", "aarch64-linux"); got != "custom-runner" {
+		t.Errorf("repository override = %q, want custom-runner", got)
+	}
+	cfg.GitHub.Jobs = map[string]GitHubJobRunnerConfig{"build-arm64": {RunsOn: "job-runner"}}
+	if got := cfg.RunnerForPlatform("build-arm64", "aarch64-linux"); got != "job-runner" {
+		t.Errorf("job override = %q, want job-runner", got)
+	}
+	cfg.GitHub.Jobs = map[string]GitHubJobRunnerConfig{"merge": {RunsOn: "merge-runner"}}
+	if got := cfg.RunnerForJob("merge"); got != "merge-runner" {
+		t.Errorf("non-architecture job override = %q, want merge-runner", got)
+	}
+	cfg.GitHub.RunsOn = PrivateRunner
+	cfg.GitHub.Jobs = nil
+	if got := cfg.VorpalSetupStepForJob("check", 6); got != "" {
+		t.Errorf("legacy private runner setup = %q, want no setup", got)
+	}
+}
+
+func TestTypeScriptServiceValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*TypeScriptServiceConfig)
+		want   string
+	}{
+		{"empty services", func(c *TypeScriptServiceConfig) { c.Services = nil }, "services is empty"},
+		{"invalid service", func(c *TypeScriptServiceConfig) { c.Services = []string{"Agent MCP"} }, "service"},
+		{"duplicate service", func(c *TypeScriptServiceConfig) { c.Services = []string{"agent-mcp", "agent-mcp"} }, "unique"},
+		{"unsafe entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoint = "../main.ts" }, "entrypoint"},
+		{"wrong entrypoint extension", func(c *TypeScriptServiceConfig) { c.Entrypoint = "src/main.js" }, "entrypoint"},
+		{"root-level entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoint = "main.ts" }, "entrypoint must be inside a directory such as src/"},
+		{"reserved generated entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoint = "src/vorpal.ts" }, "reserved for the generated Vorpal program"},
+		{"unsafe service entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "../main.ts"} }, "entrypoints"},
+		{"wrong service entrypoint extension", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "src/main.js"} }, "entrypoints"},
+		{"root-level service entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "api.ts"} }, "entrypoint must be inside a directory such as src/"},
+		{"reserved generated service entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "src/vorpal.ts"} }, "reserved for the generated Vorpal program"},
+		{"entrypoint map names unknown service", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"other": "src/other.ts"} }, "not listed in services"},
+		{"duplicate fallback entrypoint", func(c *TypeScriptServiceConfig) { c.Services = []string{"api", "worker"} }, "same entrypoint"},
+		{"duplicate resolved entrypoint", func(c *TypeScriptServiceConfig) {
+			c.Services = []string{"api", "worker"}
+			c.Entrypoints = map[string]string{"api": "src/shared.ts", "worker": "src/shared.ts"}
+		}, "same entrypoint"},
+		{"invalid rootfs", func(c *TypeScriptServiceConfig) { c.Image.Rootfs = "not-an-alias" }, "image.rootfs"},
+		{"platform list empty", func(c *TypeScriptServiceConfig) { c.Image.Platforms = nil }, "image.platforms is empty"},
+		{"unsupported platform", func(c *TypeScriptServiceConfig) { c.Image.Platforms = []string{"aarch64-darwin"} }, "unsupported platform"},
+		{"duplicate platform", func(c *TypeScriptServiceConfig) { c.Image.Platforms = []string{"aarch64-linux", "aarch64-linux"} }, "duplicate platform"},
+		{"invalid image repository", func(c *TypeScriptServiceConfig) { c.Image.Repository = "Org/Bad" }, "image.repository"},
+		{"missing image role", func(c *TypeScriptServiceConfig) { c.Image.RoleARN = "" }, "image.roleArn"},
+		{"invalid environment", func(c *TypeScriptServiceConfig) { c.Image.GithubEnvironment = "prod/environment" }, "githubEnvironment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := typeScriptServiceImageConfig()
+			tc.mutate(&cfg)
+			err := cfg.validate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validate error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTypeScriptServiceImageTargetsUseStableSystemAndArchNames(t *testing.T) {
+	cfg := typeScriptServiceImageConfig()
+	cfg.Image.Platforms = []string{"aarch64-linux", "x86_64-linux"}
+	targets := cfg.ImageTargets()
+	if len(targets) != 2 {
+		t.Fatalf("ImageTargets returned %d entries, want 2", len(targets))
+	}
+	if targets[0].System != "x86_64-linux" || targets[0].Arch != "amd64" || targets[0].BuildJob != "build-amd64" {
+		t.Errorf("amd64 target = %+v", targets[0])
+	}
+	if targets[0].ImageArtifact != "agentic-mcp-services-image" {
+		t.Errorf("amd64 image artifact = %q, want stable service image name", targets[0].ImageArtifact)
+	}
+	if targets[1].System != "aarch64-linux" || targets[1].Arch != "arm64" || targets[1].BuildJob != "build-arm64" {
+		t.Errorf("arm64 target = %+v", targets[1])
+	}
+	if targets[1].ImageArtifact != targets[0].ImageArtifact {
+		t.Errorf("architecture image artifacts differ: %q vs %q", targets[0].ImageArtifact, targets[1].ImageArtifact)
+	}
+}
+
+func roleAssumptions(job visibilityJob) []string {
+	var roles []string
+	for _, step := range job.Steps {
+		if step.Uses == visibilityRoleAction {
+			roles = append(roles, step.With["role-to-assume"])
+		}
+	}
+	return roles
+}
+
+func TestTypeScriptServiceWorkflowPermissionsAndPublishGate(t *testing.T) {
+	parameters := map[string]any{"image": map[string]any{
+		"repository": "demo/service",
+		"roleArn":    typeScriptServicePublishRole,
+	}}
+	wf := visibilityRender(t, Config{Name: "demo", Template: TypeScriptServiceName, Parameters: parameters}, ".github/workflows/ci.yaml")
+	checkRuns := scanJobsCheckRuns(scanJobsRender(t, TypeScriptServiceName, ".github/workflows/ci.yaml", parameters))
+	if !slices.Contains(checkRuns, "just check") {
+		t.Errorf("check workflow runs %q, want just check", checkRuns)
+	}
+	for _, name := range []string{"check", "build-amd64", "build-arm64"} {
+		job, ok := wf.Jobs[name]
+		if !ok {
+			t.Fatalf("missing job %s", name)
+		}
+		if job.Permissions["id-token"] == "write" {
+			t.Errorf("private %s requests GitHub OIDC", name)
+		}
+		if slices.Contains(roleAssumptions(job), typeScriptServicePublishRole) {
+			t.Errorf("private %s assumes the ECR push role", name)
+		}
+	}
+	if wf.Jobs["build-amd64"].RunsOn != PrivateKubernetesRunner || wf.Jobs["build-arm64"].RunsOn != PrivateKubernetesARM64Runner {
+		t.Errorf("private build runners = %q/%q", wf.Jobs["build-amd64"].RunsOn, wf.Jobs["build-arm64"].RunsOn)
+	}
+	if wf.Jobs["check"].RunsOn != PrivateKubernetesRunner || wf.Jobs["merge"].RunsOn != PrivateKubernetesRunner {
+		t.Errorf("private check/merge runners = %q/%q", wf.Jobs["check"].RunsOn, wf.Jobs["merge"].RunsOn)
+	}
+	checkLockUploaded := false
+	for _, step := range wf.Jobs["check"].Steps {
+		checkLockUploaded = checkLockUploaded || step.With["name"] == "vorpal-lock-check"
+	}
+	if !checkLockUploaded {
+		t.Error("check job does not upload its Vorpal.lock artifact")
+	}
+	for _, name := range []string{"push-amd64", "push-arm64", "merge"} {
+		job, ok := wf.Jobs[name]
+		if !ok {
+			t.Fatalf("missing publish job %s", name)
+		}
+		if job.Permissions["id-token"] != "write" || !slices.Contains(roleAssumptions(job), typeScriptServicePublishRole) {
+			t.Errorf("%s does not request the ECR role only in the publish stage: %+v", name, roleAssumptions(job))
+		}
+		if !strings.Contains(job.If, "github.event_name == 'push'") || (!strings.Contains(job.If, "refs/heads/main") && !strings.Contains(job.If, "refs/tags/")) {
+			t.Errorf("%s publish condition = %q, want main and tag pushes only", name, job.If)
+		}
+	}
+	for name, job := range wf.Jobs {
+		for _, step := range job.Steps {
+			if strings.Contains(step.Run, "${{") {
+				t.Errorf("job %s run step contains a GitHub expression: %q", name, step.Run)
+			}
+		}
+	}
+	concurrency, ok := wf.Concurrency.(map[string]any)
+	group, _ := concurrency["group"].(string)
+	cancelInProgress, _ := concurrency["cancel-in-progress"].(bool)
+	if !ok || !strings.Contains(group, "github.ref") || cancelInProgress {
+		t.Errorf("workflow concurrency = %+v, want same-ref serialization without cancellation", wf.Concurrency)
+	}
+}
+
+func TestTypeScriptServicePublicWorkflowUsesRegistryOIDCAndNativeARM64(t *testing.T) {
+	wf := visibilityRender(t, publicVisibilityConfig(TypeScriptServiceName), ".github/workflows/ci.yaml")
+	for _, name := range []string{"check", "build-amd64", "build-arm64"} {
+		job := wf.Jobs[name]
+		if job.Permissions["id-token"] != "write" {
+			t.Errorf("public %s does not request registry-only OIDC", name)
+		}
+		if !slices.Contains(roleAssumptions(job), visibilityDemoRole) {
+			t.Errorf("public %s does not assume the Vorpal registry role", name)
+		}
+		if slices.Contains(roleAssumptions(job), typeScriptServicePublishRole) {
+			t.Errorf("public %s assumes the ECR push role", name)
+		}
+	}
+	if got := wf.Jobs["build-arm64"].RunsOn; got != PublicARM64Runner {
+		t.Errorf("public ARM64 build runs on %q, want %q", got, PublicARM64Runner)
+	}
+	if wf.Jobs["check"].RunsOn != PublicRunner || wf.Jobs["merge"].RunsOn != PublicRunner {
+		t.Errorf("public check/merge runners = %q/%q", wf.Jobs["check"].RunsOn, wf.Jobs["merge"].RunsOn)
+	}
+}
+
+func TestTypeScriptServiceWithoutImageStillBuildsServices(t *testing.T) {
+	wf := visibilityRender(t, Config{Name: "demo", Template: TypeScriptServiceName}, ".github/workflows/ci.yaml")
+	for _, name := range []string{"check", "build"} {
+		if _, ok := wf.Jobs[name]; !ok {
+			t.Fatalf("missing no-image job %s", name)
+		}
+	}
+	for _, name := range []string{"push-amd64", "push-arm64", "merge"} {
+		if _, ok := wf.Jobs[name]; ok {
+			t.Errorf("no-image workflow unexpectedly includes %s", name)
+		}
+	}
+	if wf.Jobs["build"].RunsOn != PrivateKubernetesRunner {
+		t.Errorf("no-image build runner = %q, want %q", wf.Jobs["build"].RunsOn, PrivateKubernetesRunner)
+	}
+	foundPackageAll := false
+	for _, step := range wf.Jobs["build"].Steps {
+		foundPackageAll = foundPackageAll || step.Run == "just package-all"
+	}
+	if !foundPackageAll {
+		t.Errorf("no-image build steps do not package services: %+v", wf.Jobs["build"].Steps)
+	}
+}
+
+func TestTypeScriptServiceSinglePlatformPublishesUnqualifiedTagWithoutMerge(t *testing.T) {
+	cfg := typeScriptServiceImageConfig()
+	cfg.Image.Platforms = []string{"aarch64-linux"}
+	wf := visibilityRender(t, Config{
+		Name: TypeScriptServiceName, Template: TypeScriptServiceName,
+		Parameters: map[string]any{"services": []any{"agent-mcp"}, "image": map[string]any{
+			"repository": cfg.Image.Repository,
+			"roleArn":    cfg.Image.RoleARN,
+			"platforms":  []any{"aarch64-linux"},
+		}},
+	}, ".github/workflows/ci.yaml")
+	if _, ok := wf.Jobs["build-arm64"]; !ok {
+		t.Fatal("single-platform workflow lacks ARM64 build")
+	}
+	if _, ok := wf.Jobs["build-amd64"]; ok {
+		t.Fatal("single-platform workflow renders an amd64 build")
+	}
+	if _, ok := wf.Jobs["merge"]; ok {
+		t.Fatal("single-platform workflow renders a merge job")
+	}
+	push := wf.Jobs["push-arm64"]
+	promoteStep := slices.IndexFunc(push.Steps, func(step visibilityStep) bool {
+		return step.Env["PROMOTE_SINGLE"] != ""
+	})
+	if promoteStep < 0 || push.Steps[promoteStep].Env["PROMOTE_SINGLE"] != "true" {
+		t.Errorf("single-platform push does not promote its digest to the unqualified tag: %+v", push.Steps)
+	}
+}
+
+func TestTypeScriptServiceImageTagValidation(t *testing.T) {
+	cfg := NewTypeScriptServiceConfig(Config{Name: "demo", Template: TypeScriptServiceName})
+	typeScriptServiceRender(t, cfg)
+	script := filepath.Join(".github", "scripts", "publish-image.sh")
+	run := func(ref, sha string) (string, error) {
+		cmd := exec.Command("bash", script, "validate") //nolint:gosec // script is rendered from the template under test
+		cmd.Env = append(os.Environ(), "GITHUB_REF="+ref, "GITHUB_SHA="+sha, "RUNNER_TEMP="+t.TempDir())
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	if out, err := run("refs/heads/main", "abcdef0123456789"); err != nil || !strings.Contains(out, "validated image tag: abcdef0") {
+		t.Errorf("main tag validation = %q, %v", out, err)
+	}
+	if out, err := run("refs/tags/v1.2.3", "abcdef0123456789"); err != nil || !strings.Contains(out, "validated image tag: v1.2.3") {
+		t.Errorf("release tag validation = %q, %v", out, err)
+	}
+	for _, ref := range []string{"refs/tags/v1.2.3-amd64", "refs/tags/v1.2.3-arm64"} {
+		if out, err := run(ref, "abcdef0123456789"); err == nil || !strings.Contains(out, "reserved architecture suffix") {
+			t.Errorf("architecture-suffixed release tag %q was accepted: %q", ref, out)
+		}
+	}
+	for _, ref := range []string{"refs/tags/release/foo", "refs/tags/-bad", "refs/tags/" + strings.Repeat("a", 123)} {
+		if out, err := run(ref, "abcdef0123456789"); err == nil || !strings.Contains(out, "invalid Docker tag") {
+			t.Errorf("invalid ref %q was accepted: %q", ref, out)
+		}
+	}
+	if out, err := run("refs/tags/"+strings.Repeat("a", 122), "abcdef0123456789"); err != nil || !strings.Contains(out, "validated image tag:") {
+		t.Errorf("maximum suffixed tag length rejected: %q, %v", out, err)
+	}
+}
+
+func TestTypeScriptServicePublisherMergesCurrentRunDigests(t *testing.T) {
+	cfg := typeScriptServiceImageConfig()
+	typeScriptServiceRender(t, cfg)
+	script, err := os.ReadFile(filepath.Join(".github", "scripts", "publish-image.sh"))
+	if err != nil {
+		t.Fatalf("read publisher: %v", err)
+	}
+	for _, want := range []string{"docker buildx imagetools create", `"$image@$digest"`, `RUNNER_TEMP/digests/$arch`, "-gt 122"} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("publisher does not contain %q", want)
+		}
+	}
+	if strings.Contains(string(script), "imagetools create --tag \"$image:$tag\" \"$image:$tag-amd64\"") {
+		t.Fatal("publisher merges mutable architecture tags instead of this-run digests")
+	}
+}
+
+func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) {
+	cfg := typeScriptServiceImageConfig()
+	typeScriptServiceRender(t, cfg)
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatalf("mkdir fake bin: %v", err)
+	}
+	calls := filepath.Join(root, "docker-calls")
+	digest := "sha256:" + strings.Repeat("a", 64)
+	fakeDocker := "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$DOCKER_CALLS\"\nif [[ \"$*\" == *'image push'* ]]; then printf 'digest: " + digest + " size: 1\\n'; fi\n"
+	dockerPath := filepath.Join(bin, "docker")
+	if err := os.WriteFile(dockerPath, []byte(fakeDocker), 0o600); err != nil {
+		t.Fatalf("write fake docker: %v", err)
+	}
+	if err := os.Chmod(dockerPath, 0o700); err != nil { //nolint:gosec // the test-local Docker stub must be executable
+		t.Fatalf("make fake docker executable: %v", err)
+	}
+	imageArtifact := "agentic-mcp-services-image"
+	imageDir := filepath.Join("dist", imageArtifact)
+	if err := os.MkdirAll(imageDir, 0o700); err != nil {
+		t.Fatalf("mkdir image artifact: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "image.tar"), []byte("fixture"), 0o600); err != nil {
+		t.Fatalf("write image tar fixture: %v", err)
+	}
+	runnerTemp := filepath.Join(root, "runner-temp")
+	if err := os.Mkdir(runnerTemp, 0o700); err != nil {
+		t.Fatalf("mkdir runner temp: %v", err)
+	}
+	baseEnv := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "DOCKER_CALLS="+calls, "RUNNER_TEMP="+runnerTemp, "GITHUB_REF=refs/heads/main", "GITHUB_SHA=abcdef0123456789")
+	script := filepath.Join(".github", "scripts", "publish-image.sh")
+	cmd := exec.Command("bash", script, "push", "registry.example", cfg.Image.Repository, "amd64", imageArtifact, "false") //nolint:gosec // script and arguments are controlled by this test
+	cmd.Env = baseEnv
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("push command failed: %v\n%s", err, output)
+	}
+	gotDigest, err := os.ReadFile(filepath.Join(runnerTemp, "digests", "amd64")) //nolint:gosec // reads the digest file created under t.TempDir
+	if err != nil {
+		t.Fatalf("read pushed digest: %v", err)
+	}
+	if strings.TrimSpace(string(gotDigest)) != digest {
+		t.Fatalf("captured digest = %q, want %q", gotDigest, digest)
+	}
+
+	digestDir := filepath.Join(root, "merge-digests")
+	if err := os.Mkdir(digestDir, 0o700); err != nil {
+		t.Fatalf("mkdir digest dir: %v", err)
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		if err := os.WriteFile(filepath.Join(digestDir, arch), []byte(digest+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s digest: %v", arch, err)
+		}
+	}
+	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, digestDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
+	cmd.Env = baseEnv
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("merge command failed: %v\n%s", err, output)
+	}
+	callLog, err := os.ReadFile(calls) //nolint:gosec // reads the Docker call log created under t.TempDir
+	if err != nil {
+		t.Fatalf("read docker call log: %v", err)
+	}
+	if !strings.Contains(string(callLog), "imagetools create --tag registry.example/agentic-mcp-services/agent-mcp:abcdef0 registry.example/agentic-mcp-services/agent-mcp@"+digest) {
+		t.Errorf("merge did not use captured digests:\n%s", callLog)
+	}
+
+	missingDir := filepath.Join(root, "missing-digests")
+	if err := os.Mkdir(missingDir, 0o700); err != nil {
+		t.Fatalf("mkdir missing digest dir: %v", err)
+	}
+	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, missingDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
+	cmd.Env = baseEnv
+	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "missing amd64 image digest file") {
+		t.Errorf("merge accepted missing digest file: %v\n%s", err, output)
+	}
+	if err := os.WriteFile(filepath.Join(missingDir, "amd64"), []byte("not-a-digest\n"), 0o600); err != nil {
+		t.Fatalf("write invalid digest: %v", err)
+	}
+	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, missingDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
+	cmd.Env = baseEnv
+	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "invalid amd64 image digest") {
+		t.Errorf("merge accepted invalid digest: %v\n%s", err, output)
+	}
+}
