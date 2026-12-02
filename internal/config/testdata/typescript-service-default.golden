@@ -340,7 +340,7 @@ import {
 type ImageTarget = { artifact: string; system: string };
 
 const systems = SYSTEMS;
-const shellArtifact = "example-service-shell";
+const shellArtifact = "example-service-dev";
 const imageArtifact = "example-service-image";
 const services = [
   "example-service",

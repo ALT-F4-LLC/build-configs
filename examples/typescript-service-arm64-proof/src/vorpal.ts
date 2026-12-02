@@ -15,7 +15,7 @@ import {
 type ImageTarget = { artifact: string; system: string };
 
 const systems = SYSTEMS;
-const shellArtifact = "typescript-service-arm64-proof-shell";
+const shellArtifact = "typescript-service-arm64-proof-dev";
 const imageArtifact = "typescript-service-arm64-proof-image";
 const services = [
   "typescript-service-arm64-proof",

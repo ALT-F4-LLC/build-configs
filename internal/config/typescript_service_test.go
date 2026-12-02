@@ -330,7 +330,7 @@ func TestTypeScriptServiceImageTagValidation(t *testing.T) {
 	typeScriptServiceRender(t, cfg)
 	script := filepath.Join(".github", "scripts", "publish-image.sh")
 	run := func(ref, sha string) (string, error) {
-		cmd := exec.Command("bash", script, "validate")
+		cmd := exec.Command("bash", script, "validate") //nolint:gosec // script is rendered from the template under test
 		cmd.Env = append(os.Environ(), "GITHUB_REF="+ref, "GITHUB_SHA="+sha, "RUNNER_TEMP="+t.TempDir())
 		output, err := cmd.CombinedOutput()
 		return string(output), err
@@ -380,8 +380,11 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	digest := "sha256:" + strings.Repeat("a", 64)
 	fakeDocker := "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$DOCKER_CALLS\"\nif [[ \"$*\" == *'image push'* ]]; then printf 'digest: " + digest + " size: 1\\n'; fi\n"
 	dockerPath := filepath.Join(bin, "docker")
-	if err := os.WriteFile(dockerPath, []byte(fakeDocker), 0o700); err != nil {
+	if err := os.WriteFile(dockerPath, []byte(fakeDocker), 0o600); err != nil {
 		t.Fatalf("write fake docker: %v", err)
+	}
+	if err := os.Chmod(dockerPath, 0o700); err != nil { //nolint:gosec // the test-local Docker stub must be executable
+		t.Fatalf("make fake docker executable: %v", err)
 	}
 	imageArtifact := "agentic-mcp-services-image"
 	imageDir := filepath.Join("dist", imageArtifact)
@@ -397,12 +400,12 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	}
 	baseEnv := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "DOCKER_CALLS="+calls, "RUNNER_TEMP="+runnerTemp, "GITHUB_REF=refs/heads/main", "GITHUB_SHA=abcdef0123456789")
 	script := filepath.Join(".github", "scripts", "publish-image.sh")
-	cmd := exec.Command("bash", script, "push", "registry.example", cfg.Image.Repository, "amd64", imageArtifact, "false")
+	cmd := exec.Command("bash", script, "push", "registry.example", cfg.Image.Repository, "amd64", imageArtifact, "false") //nolint:gosec // script and arguments are controlled by this test
 	cmd.Env = baseEnv
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("push command failed: %v\n%s", err, output)
 	}
-	gotDigest, err := os.ReadFile(filepath.Join(runnerTemp, "digests", "amd64"))
+	gotDigest, err := os.ReadFile(filepath.Join(runnerTemp, "digests", "amd64")) //nolint:gosec // reads the digest file created under t.TempDir
 	if err != nil {
 		t.Fatalf("read pushed digest: %v", err)
 	}
@@ -419,12 +422,12 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 			t.Fatalf("write %s digest: %v", arch, err)
 		}
 	}
-	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, digestDir, "amd64", "arm64")
+	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, digestDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
 	cmd.Env = baseEnv
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("merge command failed: %v\n%s", err, output)
 	}
-	callLog, err := os.ReadFile(calls)
+	callLog, err := os.ReadFile(calls) //nolint:gosec // reads the Docker call log created under t.TempDir
 	if err != nil {
 		t.Fatalf("read docker call log: %v", err)
 	}
@@ -436,7 +439,7 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	if err := os.Mkdir(missingDir, 0o700); err != nil {
 		t.Fatalf("mkdir missing digest dir: %v", err)
 	}
-	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, missingDir, "amd64", "arm64")
+	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, missingDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
 	cmd.Env = baseEnv
 	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "missing amd64 image digest file") {
 		t.Errorf("merge accepted missing digest file: %v\n%s", err, output)
@@ -444,7 +447,7 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(missingDir, "amd64"), []byte("not-a-digest\n"), 0o600); err != nil {
 		t.Fatalf("write invalid digest: %v", err)
 	}
-	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, missingDir, "amd64", "arm64")
+	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, missingDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
 	cmd.Env = baseEnv
 	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "invalid amd64 image digest") {
 		t.Errorf("merge accepted invalid digest: %v\n%s", err, output)

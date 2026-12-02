@@ -64,7 +64,7 @@ func NewTypeScriptServiceConfig(c Config) TypeScriptServiceConfig {
 	}
 }
 
-func (c TypeScriptServiceConfig) DevEnvironment() string { return c.Name + "-shell" }
+func (c TypeScriptServiceConfig) DevEnvironment() string { return c.Name + "-dev" }
 
 func (c TypeScriptServiceConfig) SourceIncludes() []string {
 	includes := []string{"bun.lock", "package.json", "src", "tsconfig.json"}
