@@ -16,20 +16,15 @@ func terraformPrivateModulesFromParameters(parameters map[string]interface{}) ([
 		return nil, false, err
 	}
 	var parameterConfig struct {
-		GitHub json.RawMessage `json:"github"`
+		GitHub struct {
+			PrivateModules json.RawMessage `json:"privateModules"`
+		} `json:"github"`
 	}
 	if err := json.Unmarshal(data, &parameterConfig); err != nil {
 		return nil, false, err
 	}
-	if len(parameterConfig.GitHub) == 0 || string(parameterConfig.GitHub) == "null" {
-		return nil, false, nil
-	}
-	var github map[string]json.RawMessage
-	if err := json.Unmarshal(parameterConfig.GitHub, &github); err != nil {
-		return nil, false, err
-	}
-	raw, present := github["privateModules"]
-	if !present {
+	raw := parameterConfig.GitHub.PrivateModules
+	if len(raw) == 0 {
 		return nil, false, nil
 	}
 	var modules []string
