@@ -23,6 +23,14 @@ const services = [
 {{- end }}
 ];
 const entrypoint = {{ printf "%q" .Entrypoint }};
+const entrypoints: Partial<Record<string, string>> = {
+{{- range $service, $entrypoint := .Entrypoints }}
+  {{ printf "%q" $service }}: {{ printf "%q" $entrypoint }},
+{{- end }}
+};
+function entrypointForService(service: string): string {
+  return entrypoints[service] ?? entrypoint;
+}
 const sourceIncludes = [
 {{- range .SourceIncludes }}
   {{ printf "%q" . }},
@@ -49,7 +57,7 @@ async function main(): Promise<void> {
       .build(context);
   } else if (services.includes(target)) {
     await new TypeScript(target, systems)
-      .withEntrypoint(entrypoint)
+      .withEntrypoint(entrypointForService(target))
       .withIncludes(sourceIncludes)
       .build(context);
   } else if (target === imageArtifact) {
@@ -61,7 +69,7 @@ async function main(): Promise<void> {
     const serviceArtifacts = await Promise.all(
       services.map((service) =>
         new TypeScript(service, [system])
-          .withEntrypoint(entrypoint)
+          .withEntrypoint(entrypointForService(service))
           .withIncludes(sourceIncludes)
           .build(context),
       ),

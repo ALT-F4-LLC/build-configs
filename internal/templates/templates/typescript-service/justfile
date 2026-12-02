@@ -6,7 +6,7 @@
 install:
     bun install --frozen-lockfile
 
-check: lint typecheck test secret-scan doc-validate
+check: install lint typecheck test secret-scan doc-validate
 
 lint:
     bun run lint
@@ -23,8 +23,19 @@ secret-scan:
 doc-validate:
     rumdl check --no-cache --deny-config-warnings .
 
-build service:
-    bun build --compile '{{ .Entrypoint }}' --outfile 'dist/{{"{{"}} service {{"}}"}}/{{"{{"}} service {{"}}"}}'
+build service: install
+    #!/usr/bin/env bash
+    set -euo pipefail
+    service='{{"{{"}} service {{"}}"}}'
+    entrypoint={{ printf "%q" .Entrypoint }}
+{{ if .Entrypoints }}
+    case "$service" in
+{{ range $service, $entrypoint := .Entrypoints }}
+      {{ printf "%q" $service }}) entrypoint={{ printf "%q" $entrypoint }} ;;
+{{ end }}
+    esac
+{{ end }}
+    bun build --compile "$entrypoint" --outfile "dist/$service/$service"
 
 package name:
     vorpal build --path '{{"{{"}} name {{"}}"}}'
@@ -35,22 +46,9 @@ package-all:
 {{- end }}
 
 {{- if .HasImage }}
-package-image system="":
+package-image:
     #!/usr/bin/env bash
     set -euo pipefail
-    target_system="{{"{{"}} system {{"}}"}}"
-    if [ -z "$target_system" ]; then
-      case "$(uname -m)" in
-        x86_64) target_system=x86_64-linux ;;
-        aarch64|arm64) target_system=aarch64-linux ;;
-        *) printf 'unsupported host architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
-      esac
-    fi
-    case "$target_system" in
-      x86_64-linux) arch=amd64 ;;
-      aarch64-linux) arch=arm64 ;;
-      *) printf 'unsupported platform: %s\n' "$target_system" >&2; exit 1 ;;
-    esac
     artifact='{{ .ImageArtifact }}'
     output=$(vorpal build --path "$artifact")
     mkdir -p "dist/$artifact"

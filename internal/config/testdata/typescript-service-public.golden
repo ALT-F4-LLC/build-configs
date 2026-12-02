@@ -663,7 +663,7 @@ entrypoint = "src/vorpal.ts"
 install:
     bun install --frozen-lockfile
 
-check: lint typecheck test secret-scan doc-validate
+check: install lint typecheck test secret-scan doc-validate
 
 lint:
     bun run lint
@@ -680,30 +680,22 @@ secret-scan:
 doc-validate:
     rumdl check --no-cache --deny-config-warnings .
 
-build service:
-    bun build --compile 'src/main.ts' --outfile 'dist/{{ service }}/{{ service }}'
+build service: install
+    #!/usr/bin/env bash
+    set -euo pipefail
+    service='{{ service }}'
+    entrypoint="src/main.ts"
+
+    bun build --compile "$entrypoint" --outfile "dist/$service/$service"
 
 package name:
     vorpal build --path '{{ name }}'
 
 package-all:
     just package "example-service"
-package-image system="":
+package-image:
     #!/usr/bin/env bash
     set -euo pipefail
-    target_system="{{ system }}"
-    if [ -z "$target_system" ]; then
-      case "$(uname -m)" in
-        x86_64) target_system=x86_64-linux ;;
-        aarch64|arm64) target_system=aarch64-linux ;;
-        *) printf 'unsupported host architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
-      esac
-    fi
-    case "$target_system" in
-      x86_64-linux) arch=amd64 ;;
-      aarch64-linux) arch=arm64 ;;
-      *) printf 'unsupported platform: %s\n' "$target_system" >&2; exit 1 ;;
-    esac
     artifact='example-service-image'
     output=$(vorpal build --path "$artifact")
     mkdir -p "dist/$artifact"
@@ -738,6 +730,11 @@ const services = [
   "example-service",
 ];
 const entrypoint = "src/main.ts";
+const entrypoints: Partial<Record<string, string>> = {
+};
+function entrypointForService(service: string): string {
+  return entrypoints[service] ?? entrypoint;
+}
 const sourceIncludes = [
   "bun.lock",
   "package.json",
@@ -764,7 +761,7 @@ async function main(): Promise<void> {
       .build(context);
   } else if (services.includes(target)) {
     await new TypeScript(target, systems)
-      .withEntrypoint(entrypoint)
+      .withEntrypoint(entrypointForService(target))
       .withIncludes(sourceIncludes)
       .build(context);
   } else if (target === imageArtifact) {
@@ -776,7 +773,7 @@ async function main(): Promise<void> {
     const serviceArtifacts = await Promise.all(
       services.map((service) =>
         new TypeScript(service, [system])
-          .withEntrypoint(entrypoint)
+          .withEntrypoint(entrypointForService(service))
           .withIncludes(sourceIncludes)
           .build(context),
       ),

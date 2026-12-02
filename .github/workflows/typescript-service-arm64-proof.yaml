@@ -51,6 +51,10 @@ jobs:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
           version: 0.6.0
+      - name: Check generated example from a clean checkout
+        run: just check
+        shell: bash .github/vorpal-shell.sh {0}
+        working-directory: examples/typescript-service-arm64-proof
       - name: Verify generated recipes parse
         run: |
           just --list

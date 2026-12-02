@@ -21,6 +21,11 @@ const services = [
   "typescript-service-arm64-proof",
 ];
 const entrypoint = "src/main.ts";
+const entrypoints: Partial<Record<string, string>> = {
+};
+function entrypointForService(service: string): string {
+  return entrypoints[service] ?? entrypoint;
+}
 const sourceIncludes = [
   "bun.lock",
   "package.json",
@@ -47,7 +52,7 @@ async function main(): Promise<void> {
       .build(context);
   } else if (services.includes(target)) {
     await new TypeScript(target, systems)
-      .withEntrypoint(entrypoint)
+      .withEntrypoint(entrypointForService(target))
       .withIncludes(sourceIncludes)
       .build(context);
   } else if (target === imageArtifact) {
@@ -59,7 +64,7 @@ async function main(): Promise<void> {
     const serviceArtifacts = await Promise.all(
       services.map((service) =>
         new TypeScript(service, [system])
-          .withEntrypoint(entrypoint)
+          .withEntrypoint(entrypointForService(service))
           .withIncludes(sourceIncludes)
           .build(context),
       ),

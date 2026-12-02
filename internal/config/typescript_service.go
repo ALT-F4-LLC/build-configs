@@ -27,9 +27,10 @@ var (
 // image.repository is set, native-architecture OCI builds and ECR publishing.
 type TypeScriptServiceConfig struct {
 	Config
-	Services   []string                     `json:"services,omitempty" yaml:"services,omitempty"`
-	Entrypoint string                       `json:"entrypoint,omitempty" yaml:"entrypoint,omitempty"`
-	Image      TypeScriptServiceImageConfig `json:"image,omitempty" yaml:"image,omitempty"`
+	Services    []string                     `json:"services,omitempty" yaml:"services,omitempty"`
+	Entrypoint  string                       `json:"entrypoint,omitempty" yaml:"entrypoint,omitempty"`
+	Entrypoints map[string]string            `json:"entrypoints,omitempty" yaml:"entrypoints,omitempty"`
+	Image       TypeScriptServiceImageConfig `json:"image,omitempty" yaml:"image,omitempty"`
 }
 
 type TypeScriptServiceImageConfig struct {
@@ -68,13 +69,27 @@ func (c TypeScriptServiceConfig) DevEnvironment() string { return c.Name + "-dev
 
 func (c TypeScriptServiceConfig) SourceIncludes() []string {
 	includes := []string{"bun.lock", "package.json", "src", "tsconfig.json"}
-	entrypointDir := path.Dir(c.Entrypoint)
-	if entrypointDir == "." {
-		includes = append(includes, c.Entrypoint)
-	} else if entrypointDir != "src" && !strings.HasPrefix(entrypointDir, "src/") {
-		includes = append(includes, entrypointDir)
+	for _, service := range c.Services {
+		entrypoint := c.entrypointForService(service)
+		entrypointDir := path.Dir(entrypoint)
+		include := ""
+		if entrypointDir == "." {
+			include = entrypoint
+		} else if entrypointDir != "src" && !strings.HasPrefix(entrypointDir, "src/") {
+			include = entrypointDir
+		}
+		if include != "" && !slices.Contains(includes, include) {
+			includes = append(includes, include)
+		}
 	}
 	return includes
+}
+
+func (c TypeScriptServiceConfig) entrypointForService(service string) string {
+	if entrypoint, ok := c.Entrypoints[service]; ok {
+		return entrypoint
+	}
+	return c.Entrypoint
 }
 
 func (c TypeScriptServiceConfig) VorpalSourceIncludes() []string {
@@ -193,8 +208,8 @@ func (c TypeScriptServiceConfig) validate() error {
 	if len(c.Services) == 0 {
 		return errors.New("services is empty; a typescript-service project builds at least one service")
 	}
-	if !typeScriptServiceEntrypointPattern.MatchString(c.Entrypoint) || path.IsAbs(c.Entrypoint) || slices.Contains(strings.Split(c.Entrypoint, "/"), "..") || path.Clean(c.Entrypoint) != c.Entrypoint {
-		return fmt.Errorf("entrypoint %q must be a relative TypeScript path without . or .. segments", c.Entrypoint)
+	if err := validateTypeScriptServiceEntrypoint("entrypoint", c.Entrypoint); err != nil {
+		return err
 	}
 
 	claimed := map[string]string{}
@@ -215,6 +230,26 @@ func (c TypeScriptServiceConfig) validate() error {
 		if err := claim(service, "a service"); err != nil {
 			return err
 		}
+	}
+	services := make(map[string]struct{}, len(c.Services))
+	for _, service := range c.Services {
+		services[service] = struct{}{}
+	}
+	for service, entrypoint := range c.Entrypoints {
+		if _, ok := services[service]; !ok {
+			return fmt.Errorf("entrypoints service %q is not listed in services", service)
+		}
+		if err := validateTypeScriptServiceEntrypoint("entrypoints."+service, entrypoint); err != nil {
+			return err
+		}
+	}
+	resolvedEntrypoints := make(map[string]string, len(c.Services))
+	for _, service := range c.Services {
+		entrypoint := c.entrypointForService(service)
+		if previous, ok := resolvedEntrypoints[entrypoint]; ok {
+			return fmt.Errorf("services %q and %q resolve to the same entrypoint %q", previous, service, entrypoint)
+		}
+		resolvedEntrypoints[entrypoint] = service
 	}
 	if !goServiceAliasPattern.MatchString(c.Image.Rootfs) {
 		return fmt.Errorf("image.rootfs %q must be a Vorpal alias of the form <name>:<version>", c.Image.Rootfs)
@@ -256,6 +291,13 @@ func (c TypeScriptServiceConfig) validate() error {
 	}
 	if err := claim(c.ImageArtifact(), "the image"); err != nil {
 		return err
+	}
+	return nil
+}
+
+func validateTypeScriptServiceEntrypoint(field, entrypoint string) error {
+	if !typeScriptServiceEntrypointPattern.MatchString(entrypoint) || path.IsAbs(entrypoint) || slices.Contains(strings.Split(entrypoint, "/"), "..") || path.Clean(entrypoint) != entrypoint {
+		return fmt.Errorf("%s %q must be a relative TypeScript path without . or .. segments", field, entrypoint)
 	}
 	return nil
 }

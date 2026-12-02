@@ -51,6 +51,8 @@ template: typescript-service
 parameters:
   services: [agent-mcp]
   entrypoint: src/main.ts
+  entrypoints:
+    agent-mcp: src/agent-mcp.ts
   image:
     repository: agentic-mcp-services/agent-mcp
     roleArn: arn:aws:iam::677459762413:role/agentic-mcp-services-publish
@@ -70,11 +72,76 @@ parameters:
 	if !ok {
 		t.Fatalf("templater is %T, want TypeScriptServiceConfig", templater)
 	}
-	if !slices.Equal(service.Services, []string{"agent-mcp"}) || service.Entrypoint != "src/main.ts" {
-		t.Errorf("loaded services/entrypoint = %q/%q", service.Services, service.Entrypoint)
+	if !slices.Equal(service.Services, []string{"agent-mcp"}) || service.Entrypoint != "src/main.ts" || service.Entrypoints["agent-mcp"] != "src/agent-mcp.ts" {
+		t.Errorf("loaded services/entrypoints = %q/%q/%q", service.Services, service.Entrypoint, service.Entrypoints["agent-mcp"])
 	}
 	if !slices.Equal(service.Image.Platforms, []string{"x86_64-linux", "aarch64-linux"}) {
 		t.Errorf("omitted platforms = %q, want both native targets", service.Image.Platforms)
+	}
+}
+
+func TestTypeScriptServiceEntrypointsArePerService(t *testing.T) {
+	cfg := NewTypeScriptServiceConfig(Config{Name: "demo", Template: TypeScriptServiceName})
+	cfg.Services = []string{"api", "worker"}
+	cfg.Entrypoints = map[string]string{"api": "api.ts"}
+	if err := cfg.validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if got := cfg.entrypointForService("api"); got != "api.ts" {
+		t.Errorf("api entrypoint = %q, want api.ts", got)
+	}
+	if got := cfg.entrypointForService("worker"); got != "src/main.ts" {
+		t.Errorf("worker fallback entrypoint = %q, want src/main.ts", got)
+	}
+	if !slices.Contains(cfg.SourceIncludes(), "api.ts") {
+		t.Errorf("source includes %q omit root entrypoint api.ts", cfg.SourceIncludes())
+	}
+
+	typeScriptServiceRender(t, cfg)
+	program, err := os.ReadFile("src/vorpal.ts")
+	if err != nil {
+		t.Fatalf("read generated program: %v", err)
+	}
+	for _, want := range []string{
+		`"api": "api.ts"`,
+		"entrypointForService(target)",
+		"entrypointForService(service)",
+	} {
+		if !strings.Contains(string(program), want) {
+			t.Errorf("generated program omits %q", want)
+		}
+	}
+
+	justfile, err := os.ReadFile("justfile")
+	if err != nil {
+		t.Fatalf("read generated justfile: %v", err)
+	}
+	for _, want := range []string{
+		`"api") entrypoint="api.ts" ;;`,
+		`bun build --compile "$entrypoint" --outfile "dist/$service/$service"`,
+	} {
+		if !strings.Contains(string(justfile), want) {
+			t.Errorf("generated justfile omits %q", want)
+		}
+	}
+}
+
+func TestTypeScriptServiceJustRecipesInstallAndPackageNatively(t *testing.T) {
+	typeScriptServiceRender(t, typeScriptServiceImageConfig())
+	justfile, err := os.ReadFile("justfile")
+	if err != nil {
+		t.Fatalf("read generated justfile: %v", err)
+	}
+	contents := string(justfile)
+	for _, want := range []string{"check: install lint typecheck", "build service: install", "package-image:"} {
+		if !strings.Contains(contents, want) {
+			t.Errorf("generated justfile omits %q", want)
+		}
+	}
+	for _, unwanted := range []string{"package-image system=", "target_system", "arch="} {
+		if strings.Contains(contents, unwanted) {
+			t.Errorf("generated justfile unexpectedly contains %q", unwanted)
+		}
 	}
 }
 
@@ -138,6 +205,14 @@ func TestTypeScriptServiceValidation(t *testing.T) {
 		{"duplicate service", func(c *TypeScriptServiceConfig) { c.Services = []string{"agent-mcp", "agent-mcp"} }, "unique"},
 		{"unsafe entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoint = "../main.ts" }, "entrypoint"},
 		{"wrong entrypoint extension", func(c *TypeScriptServiceConfig) { c.Entrypoint = "src/main.js" }, "entrypoint"},
+		{"unsafe service entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "../main.ts"} }, "entrypoints"},
+		{"wrong service entrypoint extension", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "src/main.js"} }, "entrypoints"},
+		{"entrypoint map names unknown service", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"other": "src/other.ts"} }, "not listed in services"},
+		{"duplicate fallback entrypoint", func(c *TypeScriptServiceConfig) { c.Services = []string{"api", "worker"} }, "same entrypoint"},
+		{"duplicate resolved entrypoint", func(c *TypeScriptServiceConfig) {
+			c.Services = []string{"api", "worker"}
+			c.Entrypoints = map[string]string{"api": "src/shared.ts", "worker": "src/shared.ts"}
+		}, "same entrypoint"},
 		{"invalid rootfs", func(c *TypeScriptServiceConfig) { c.Image.Rootfs = "not-an-alias" }, "image.rootfs"},
 		{"platform list empty", func(c *TypeScriptServiceConfig) { c.Image.Platforms = nil }, "image.platforms is empty"},
 		{"unsupported platform", func(c *TypeScriptServiceConfig) { c.Image.Platforms = []string{"aarch64-darwin"} }, "unsupported platform"},
