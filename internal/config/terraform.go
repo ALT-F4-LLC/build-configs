@@ -17,12 +17,14 @@ const TerraformName = "terraform"
 // in the shared tf-lock group.
 type GitHubConfig struct {
 	GitHubRunnerConfig
-	AppToken       bool                     `json:"appToken,omitempty" yaml:"appToken,omitempty"`
-	Env            map[string]string        `json:"env,omitempty" yaml:"env,omitempty"`
-	Plan           GitHubJobConfig          `json:"plan,omitempty" yaml:"plan,omitempty"`
-	Apply          GitHubJobConfig          `json:"apply,omitempty" yaml:"apply,omitempty"`
-	PlanArtifact   GitHubPlanArtifactConfig `json:"planArtifact,omitempty" yaml:"planArtifact,omitempty"`
-	SerializePlans bool                     `json:"serializePlans,omitempty" yaml:"serializePlans,omitempty"`
+	AppToken              bool                     `json:"appToken,omitempty" yaml:"appToken,omitempty"`
+	PrivateModules        []string                 `json:"privateModules,omitempty" yaml:"privateModules,omitempty"`
+	Env                   map[string]string        `json:"env,omitempty" yaml:"env,omitempty"`
+	Plan                  GitHubJobConfig          `json:"plan,omitempty" yaml:"plan,omitempty"`
+	Apply                 GitHubJobConfig          `json:"apply,omitempty" yaml:"apply,omitempty"`
+	PlanArtifact          GitHubPlanArtifactConfig `json:"planArtifact,omitempty" yaml:"planArtifact,omitempty"`
+	SerializePlans        bool                     `json:"serializePlans,omitempty" yaml:"serializePlans,omitempty"`
+	privateModulesPresent bool
 }
 
 // GitHubJobConfig adds environment variables and run steps to a Terraform job.
@@ -267,6 +269,9 @@ func (c TerraformConfig) renderMap() templates.RenderMap {
 }
 
 func (c TerraformConfig) Render() error {
+	if err := validateTerraformPrivateModules(c.GitHub.PrivateModules, c.GitHub.privateModulesPresent || c.GitHub.PrivateModules != nil); err != nil {
+		return err
+	}
 	if err := c.GitHub.PlanArtifact.Validate(); err != nil {
 		return err
 	}

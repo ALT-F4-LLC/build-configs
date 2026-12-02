@@ -48,6 +48,15 @@ func TestTerraformSnapshot(t *testing.T) {
 			},
 		},
 		{
+			name:   "private modules",
+			golden: "terraform-private-modules.golden",
+			config: func() TerraformConfig {
+				cfg := NewTerraformConfig(Config{Name: "example", Template: TerraformName})
+				cfg.GitHub.PrivateModules = []string{"module-one", "module-two"}
+				return cfg
+			},
+		},
+		{
 			name:   "custom OIDC and secrets",
 			golden: "terraform-custom-config.golden",
 			config: func() TerraformConfig {

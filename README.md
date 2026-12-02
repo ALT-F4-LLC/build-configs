@@ -330,10 +330,23 @@ package-metadata refresh options together.
   receives the token, as `GITHUB_TOKEN`: the plan job generates it but passes
   it to no step, because a plan runs the pull request's own code. The go-cobra-cli,
   go-lambda and go-service workflows read the same variable and secret.
+- `privateModules` is a non-empty list of repository names owned by
+  `github.repository_owner`. The Terraform and terraform-module workflows use
+  the existing ALTF4LLC GitHub App to create a `contents: read` token scoped to
+  those repositories, then expose Git URL rewrites only to the initialization
+  step (`just init`, or `just build` for a module). The rewrites use environment
+  variables and do not write credentials or change module source URLs. They
+  rewrite only SSH sources beginning with `git@github.com:` or
+  `ssh://git@github.com/`; HTTPS sources and GitHub shorthand sources are not
+  rewritten by this option. This Terraform setting is a repository-name list;
+  Go templates use `privateModules` as a glob string of Go module paths.
 - `env` sets environment variables on the plan and apply jobs. Values may be
   GitHub expressions such as `${{ secrets.TF_VAR_PROVIDER_TOKEN }}`.
 - `plan.env` and `apply.env` overlay `env` for their respective jobs; an overlay
   replaces the shared value for the same key, so each job emits each key once.
+- With `privateModules` enabled, the init/build step sets `GIT_CONFIG_COUNT=2`
+  and Git config indexes 0 and 1. Those step-level values replace same-named
+  inherited variables; additional indexed Git config entries are not merged.
 - `plan.steps` and `apply.steps` add named `run` steps after checkout and the
   AWS identity check, before Terraform initialization. Each step uses the
   Vorpal shell and may set its own `env`.
