@@ -158,9 +158,6 @@ func main() {
 {{- end }}
 {{- if .Layer }}
 
-	if ctx.GetTargetStr() != "x86_64-linux" {
-		log.Fatalf("layer build requires x86_64-linux, got %s", ctx.GetTargetStr())
-	}
 	layerBuildName := {{ printf "%q" .Layer.BuildName }}
 {{- if .Vorpal.Extension }}
 	builder, err = project.Go(ctx, layerBuildName, language.NewGo(layerBuildName, []string{"x86_64-linux"}).

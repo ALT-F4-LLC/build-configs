@@ -255,7 +255,6 @@ func TestGoLambdaLayerBuildTargetsLinuxAMD64(t *testing.T) {
 	}
 	source := goLambdaReadFile(t, "cmd/vorpal/main.go")
 	for _, want := range []string{
-		`ctx.GetTargetStr() != "x86_64-linux"`,
 		`language.NewGo(layerBuildName, []string{"x86_64-linux"})`,
 		`WithBuildDirectory(".")`,
 		`WithBuildPath(".")`,
@@ -269,6 +268,21 @@ func TestGoLambdaLayerBuildTargetsLinuxAMD64(t *testing.T) {
 	}
 	if _, err := parser.ParseFile(token.NewFileSet(), "cmd/vorpal/main.go", source, parser.AllErrors); err != nil {
 		t.Fatalf("parse generated Vorpal program: %v", err)
+	}
+}
+
+func TestGoLambdaLayerTargetGuardDoesNotBlockARM64DevelopmentBuilds(t *testing.T) {
+	cfg := goLambdaLayerExampleConfig(t)
+	t.Chdir(t.TempDir())
+	if err := cfg.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	source := goLambdaReadFile(t, "cmd/vorpal/main.go")
+	if !strings.Contains(source, `NewGoDevelopmentEnvironment("loki-lambda-layer-dev", config.SYSTEMS)`) {
+		t.Fatalf("generated development environment does not include all Vorpal systems:\n%s", source)
+	}
+	if strings.Contains(source, `ctx.GetTargetStr() != "x86_64-linux"`) {
+		t.Fatal("layer target guard runs for every selected artifact, including an ARM64 development build")
 	}
 }
 
