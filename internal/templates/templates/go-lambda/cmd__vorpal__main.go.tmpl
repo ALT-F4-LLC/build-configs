@@ -159,40 +159,45 @@ func main() {
 {{- if .Layer }}
 
 	layerBuildName := {{ printf "%q" .Layer.BuildName }}
+	if ctx.GetArtifactName() == layerBuildName {
+		if ctx.GetTargetStr() != "x86_64-linux" {
+			log.Fatalf("layer %s requires x86_64-linux", layerBuildName)
+		}
 {{- if .Vorpal.Extension }}
-	builder, err = project.Go(ctx, layerBuildName, language.NewGo(layerBuildName, []string{"x86_64-linux"}).
-		WithBuildDirectory({{ printf "%q" .Layer.Source }}).
-		WithBuildPath(".").
-		WithBuildFlags("-ldflags='-s -w' -tags='lambda.norpc'").
-		WithSource(source(layerBuildName)).
+		builder, err = project.Go(ctx, layerBuildName, language.NewGo(layerBuildName, []string{"x86_64-linux"}).
+			WithBuildDirectory({{ printf "%q" .Layer.Source }}).
+			WithBuildPath(".").
+			WithBuildFlags("-ldflags='-s -w' -tags='lambda.norpc'").
+			WithSource(source(layerBuildName)).
 {{- if .PrivateModules }}
-		WithEnvironments(sandbox.environments(layerBuildName, cgoDisabled)).
-		WithSecrets(sandbox.secretsFor(layerBuildName)).
-		WithSourceScript(sandbox.scriptFor(layerBuildName)))
+			WithEnvironments(sandbox.environments(layerBuildName, cgoDisabled)).
+			WithSecrets(sandbox.secretsFor(layerBuildName)).
+			WithSourceScript(sandbox.scriptFor(layerBuildName)))
 {{- else }}
-		WithEnvironments([]string{cgoDisabled}))
+			WithEnvironments([]string{cgoDisabled}))
 {{- end }}
-	if err != nil {
-		log.Fatalf("failed preparing layer %s: %v", layerBuildName, err)
-	}
-	_, err = builder.Build(ctx)
+		if err != nil {
+			log.Fatalf("failed preparing layer %s: %v", layerBuildName, err)
+		}
+		_, err = builder.Build(ctx)
 {{- else }}
-	_, err = language.NewGo(layerBuildName, []string{"x86_64-linux"}).
-		WithBuildDirectory({{ printf "%q" .Layer.Source }}).
-		WithBuildPath(".").
-		WithBuildFlags("-ldflags='-s -w' -tags='lambda.norpc'").
-		WithSource(source(layerBuildName)).
+		_, err = language.NewGo(layerBuildName, []string{"x86_64-linux"}).
+			WithBuildDirectory({{ printf "%q" .Layer.Source }}).
+			WithBuildPath(".").
+			WithBuildFlags("-ldflags='-s -w' -tags='lambda.norpc'").
+			WithSource(source(layerBuildName)).
 {{- if .PrivateModules }}
-		WithEnvironments(sandbox.environments(layerBuildName, cgoDisabled)).
-		WithSecrets(sandbox.secretsFor(layerBuildName)).
-		WithSourceScript(sandbox.scriptFor(layerBuildName)).
+			WithEnvironments(sandbox.environments(layerBuildName, cgoDisabled)).
+			WithSecrets(sandbox.secretsFor(layerBuildName)).
+			WithSourceScript(sandbox.scriptFor(layerBuildName)).
 {{- else }}
-		WithEnvironments([]string{cgoDisabled}).
+			WithEnvironments([]string{cgoDisabled}).
 {{- end }}
-		Build(ctx)
+			Build(ctx)
 {{- end }}
-	if err != nil {
-		log.Fatalf("failed building layer %s: %v", layerBuildName, err)
+		if err != nil {
+			log.Fatalf("failed building layer %s: %v", layerBuildName, err)
+		}
 	}
 {{- end }}
 

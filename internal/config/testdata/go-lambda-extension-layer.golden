@@ -374,17 +374,22 @@ func main() {
 	sandbox := newPrivateModuleSandbox(ctx.GetTargetStr(), ctx.GetArtifactName())
 
 	layerBuildName := "loki-lambda-layer"
-	_, err = language.NewGo(layerBuildName, []string{"x86_64-linux"}).
-		WithBuildDirectory(".").
-		WithBuildPath(".").
-		WithBuildFlags("-ldflags='-s -w' -tags='lambda.norpc'").
-		WithSource(source(layerBuildName)).
-		WithEnvironments(sandbox.environments(layerBuildName, cgoDisabled)).
-		WithSecrets(sandbox.secretsFor(layerBuildName)).
-		WithSourceScript(sandbox.scriptFor(layerBuildName)).
-		Build(ctx)
-	if err != nil {
-		log.Fatalf("failed building layer %s: %v", layerBuildName, err)
+	if ctx.GetArtifactName() == layerBuildName {
+		if ctx.GetTargetStr() != "x86_64-linux" {
+			log.Fatalf("layer %s requires x86_64-linux", layerBuildName)
+		}
+		_, err = language.NewGo(layerBuildName, []string{"x86_64-linux"}).
+			WithBuildDirectory(".").
+			WithBuildPath(".").
+			WithBuildFlags("-ldflags='-s -w' -tags='lambda.norpc'").
+			WithSource(source(layerBuildName)).
+			WithEnvironments(sandbox.environments(layerBuildName, cgoDisabled)).
+			WithSecrets(sandbox.secretsFor(layerBuildName)).
+			WithSourceScript(sandbox.scriptFor(layerBuildName)).
+			Build(ctx)
+		if err != nil {
+			log.Fatalf("failed building layer %s: %v", layerBuildName, err)
+		}
 	}
 
 	if err := ctx.Run(); err != nil {

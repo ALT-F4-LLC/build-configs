@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
@@ -278,19 +279,113 @@ func TestGoLambdaLayerBuildTargetsLinuxAMD64(t *testing.T) {
 	}
 }
 
-func TestGoLambdaLayerTargetGuardDoesNotBlockARM64DevelopmentBuilds(t *testing.T) {
-	cfg := goLambdaLayerExampleConfig(t)
-	t.Chdir(t.TempDir())
-	if err := cfg.Render(); err != nil {
-		t.Fatalf("Render: %v", err)
+func TestGoLambdaLayerRegistrationIsScopedToRequestedArtifact(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		extension string
+	}{{name: "direct"}, {name: "vorpal extension", extension: "github.com/example/go-lambda-extension"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := goLambdaLayerExampleConfig(t)
+			cfg.Vorpal.Extension = tc.extension
+			t.Chdir(t.TempDir())
+			if err := cfg.Render(); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			source := goLambdaReadFile(t, "cmd/vorpal/main.go")
+			if !strings.Contains(source, `NewGoDevelopmentEnvironment("loki-lambda-layer-dev", config.SYSTEMS)`) {
+				t.Fatalf("generated development environment does not include all Vorpal systems:\n%s", source)
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), "cmd/vorpal/main.go", source, parser.AllErrors)
+			if err != nil {
+				t.Fatalf("parse generated Vorpal program: %v", err)
+			}
+			var layerGates []*ast.IfStmt
+			var layerBuilds []*ast.CallExpr
+			var targetGuards []*ast.IfStmt
+			ast.Inspect(file, func(node ast.Node) bool {
+				switch node := node.(type) {
+				case *ast.IfStmt:
+					if isLayerArtifactGate(node.Cond) {
+						layerGates = append(layerGates, node)
+					}
+					if isLayerTargetGuard(node.Cond) {
+						targetGuards = append(targetGuards, node)
+					}
+				case *ast.CallExpr:
+					if isLayerGoBuildCall(node) {
+						layerBuilds = append(layerBuilds, node)
+					}
+				}
+				return node != nil
+			})
+			if len(layerGates) != 1 || len(layerBuilds) == 0 {
+				t.Fatalf("layer SDK registrations = %d, artifact gates = %d; want registrations under one gate", len(layerBuilds), len(layerGates))
+			}
+			for _, build := range layerBuilds {
+				if build.Pos() < layerGates[0].Body.Pos() || build.End() > layerGates[0].Body.End() {
+					t.Errorf("layer SDK registration is outside the requested-artifact gate")
+				}
+			}
+			if len(targetGuards) != 1 || targetGuards[0].Pos() < layerGates[0].Body.Pos() || targetGuards[0].End() > layerGates[0].Body.End() {
+				t.Errorf("layer target guard count = %d; want one guard inside the requested-artifact gate", len(targetGuards))
+			}
+		})
 	}
-	source := goLambdaReadFile(t, "cmd/vorpal/main.go")
-	if !strings.Contains(source, `NewGoDevelopmentEnvironment("loki-lambda-layer-dev", config.SYSTEMS)`) {
-		t.Fatalf("generated development environment does not include all Vorpal systems:\n%s", source)
+}
+
+func isLayerGoBuildCall(node ast.Node) bool {
+	call, ok := node.(*ast.CallExpr)
+	if !ok {
+		return false
 	}
-	if strings.Contains(source, `ctx.GetTargetStr() != "x86_64-linux"`) {
-		t.Fatal("layer target guard runs for every selected artifact, including an ARM64 development build")
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "NewGo" || len(call.Args) == 0 {
+		return false
 	}
+	name, ok := call.Args[0].(*ast.Ident)
+	return ok && name.Name == "layerBuildName"
+}
+
+func isLayerArtifactGate(condition ast.Expr) bool {
+	binary, ok := condition.(*ast.BinaryExpr)
+	if !ok || binary.Op != token.EQL {
+		return false
+	}
+	call, ok := binary.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "GetArtifactName" {
+		return false
+	}
+	context, ok := selector.X.(*ast.Ident)
+	if !ok || context.Name != "ctx" {
+		return false
+	}
+	layerName, ok := binary.Y.(*ast.Ident)
+	return ok && layerName.Name == "layerBuildName"
+}
+
+func isLayerTargetGuard(condition ast.Expr) bool {
+	binary, ok := condition.(*ast.BinaryExpr)
+	if !ok || binary.Op != token.NEQ {
+		return false
+	}
+	call, ok := binary.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "GetTargetStr" {
+		return false
+	}
+	context, ok := selector.X.(*ast.Ident)
+	if !ok || context.Name != "ctx" {
+		return false
+	}
+	target, ok := binary.Y.(*ast.BasicLit)
+	return ok && target.Kind == token.STRING && target.Value == `"x86_64-linux"`
 }
 
 func TestGoLambdaLayerRendersNonDefaultSourceAndPaths(t *testing.T) {
