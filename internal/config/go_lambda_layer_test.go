@@ -446,6 +446,71 @@ func TestGoLambdaLayerPackageZipsExecutableAtTarget(t *testing.T) {
 	}
 }
 
+func TestGoLambdaLayerPackageRejectsLibraryArchive(t *testing.T) {
+	for _, tool := range []string{"bash", "go", "zip"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("layer package recipe needs %s on PATH: %v", tool, err)
+		}
+	}
+	cfg := goLambdaLayerExampleConfig(t)
+	cfg.Layer.Source = "internal/layer"
+	cfg.Layer.Target = "extensions/custom-layer"
+	cfg.Layer.ZipPath = "dist/release/custom-layer.zip"
+	t.Chdir(t.TempDir())
+	if err := cfg.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	_, body := goLambdaJustfileRecipe(t, goLambdaReadFile(t, "justfile"), "package-layer")
+
+	fixtureRoot := t.TempDir()
+	moduleRoot := filepath.Join(fixtureRoot, "module")
+	artifact := filepath.Join(fixtureRoot, "artifact")
+	if err := os.MkdirAll(moduleRoot, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(artifact, "bin"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"go.mod":     "module example.com/library\n\ngo 1.27\n",
+		"library.go": "package library\n\nfunc Value() int { return 1 }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(moduleRoot, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binaryPath := filepath.Join(artifact, "bin", cfg.Layer.BuildName())
+	build := exec.Command("go", "build", "-o", binaryPath, ".")
+	build.Dir = moduleRoot
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build library package archive: %v\n%s", err, out)
+	}
+	info, err := os.Stat(binaryPath)
+	if err != nil {
+		t.Fatalf("stat Go package archive: %v", err)
+	}
+	if info.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("Go package archive mode = %#o, want non-executable", info.Mode().Perm())
+	}
+
+	stubBin := filepath.Join(fixtureRoot, "bin")
+	if err := os.Mkdir(stubBin, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	stub := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = \"build --system x86_64-linux --path %s\" ] || { echo \"unexpected vorpal $*\" >&2; exit 1; }\nprintf '%%s\\n' %s\n", cfg.Layer.BuildName(), shellQuoteGoLambdaTest(artifact))
+	if err := os.WriteFile(filepath.Join(stubBin, "vorpal"), []byte(stub), 0o755); err != nil { //nolint:gosec // the stub must be executable
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", strings.Join(body, "\n")) //nolint:gosec // runs the recipe rendered by this test
+	cmd.Env = append(os.Environ(), "PATH="+stubBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("package-layer accepted a Go library archive as an extension:\n%s", out)
+	}
+	if _, err := os.Stat(cfg.Layer.ZipPath); err == nil || !os.IsNotExist(err) {
+		t.Fatalf("layer ZIP exists after rejecting the Go library archive, stat error = %v", err)
+	}
+}
+
 func TestGoLambdaLayerWorkflowBuildsOnPRAndPublishesOnlyOnMainPush(t *testing.T) {
 	cfg := goLambdaLayerExampleConfig(t)
 	cfg.Layer.Source = "internal/layer"

@@ -64,6 +64,7 @@ package-layer:
     project_dir="$(pwd)"
     OUTPUT=$(vorpal build --system x86_64-linux --path '{{ .Layer.BuildName }}')
     mkdir -p "dist/layer-package/{{ .Layer.TargetDirectory }}" "{{ .Layer.ZipDirectory }}"
+    test -x "$OUTPUT/bin/{{ .Layer.BuildName }}"
     install -m 0755 "$OUTPUT/bin/{{ .Layer.BuildName }}" "dist/layer-package/{{ .Layer.Target }}"
     archive_dir="$(mktemp -d "$project_dir/{{ .Layer.ZipDirectory }}/.layer-package.XXXXXX")"
     trap 'rm -rf -- "$archive_dir"' EXIT
