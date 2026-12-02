@@ -1,0 +1,6 @@
+package-image:
+    #!/usr/bin/env bash
+    set -euxo pipefail
+    OUTPUT=$(vorpal build --path typescript-service-arm64-proof-image)
+    mkdir -p dist
+    install -m 0644 "$OUTPUT/image.tar" dist/image.tar
