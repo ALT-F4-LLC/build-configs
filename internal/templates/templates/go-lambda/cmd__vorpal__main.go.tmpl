@@ -8,12 +8,12 @@ package main
 
 import (
 	"log"
-{{- if and .PrivateModules (or .Lambdas .Services) }}
+{{- if and .PrivateModules (or .Lambdas .Services .Layer) }}
 	"os"
 	"path/filepath"
 	"strings"
 {{- end }}
-{{ if or .Lambdas .Services }}
+{{ if or .Lambdas .Services .Layer }}
 	api "github.com/ALT-F4-LLC/vorpal/sdk/go/pkg/api/artifact"
 	"github.com/ALT-F4-LLC/vorpal/sdk/go/pkg/artifact"
 {{- end }}
@@ -24,7 +24,7 @@ import (
 	project {{ printf "%q" .Vorpal.Extension }}
 {{- end }}
 )
-{{- if or .Lambdas .Services }}
+{{- if or .Lambdas .Services .Layer }}
 
 // cgoDisabled builds every Go binary without cgo.
 const cgoDisabled = "CGO_ENABLED=0"
@@ -57,7 +57,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed building development environment: %v", err)
 	}
-{{- if and .PrivateModules (or .Lambdas .Services) }}
+{{- if and .PrivateModules (or .Lambdas .Services .Layer) }}
 
 	sandbox := newPrivateModuleSandbox(ctx.GetTargetStr(), ctx.GetArtifactName())
 {{- end }}
@@ -67,7 +67,7 @@ func main() {
 		log.Fatalf("failed building project artifacts: %v", err)
 	}
 
-{{- if or .Lambdas .Services }}
+{{- if or .Lambdas .Services .Layer }}
 
 	var builder *language.Go
 {{- end }}
@@ -156,12 +156,56 @@ func main() {
 		}
 	}
 {{- end }}
+{{- if .Layer }}
+
+	layerBuildName := {{ printf "%q" .Layer.BuildName }}
+	if ctx.GetArtifactName() == layerBuildName {
+		if ctx.GetTargetStr() != "x86_64-linux" {
+			log.Fatalf("layer %s requires x86_64-linux", layerBuildName)
+		}
+{{- if .Vorpal.Extension }}
+		builder, err = project.Go(ctx, layerBuildName, language.NewGo(layerBuildName, []string{"x86_64-linux"}).
+			WithBuildDirectory({{ printf "%q" .Layer.Source }}).
+			WithBuildPath(".").
+			WithBuildFlags("-ldflags='-s -w' -tags='lambda.norpc'").
+			WithSource(source(layerBuildName)).
+{{- if .PrivateModules }}
+			WithEnvironments(sandbox.environments(layerBuildName, cgoDisabled)).
+			WithSecrets(sandbox.secretsFor(layerBuildName)).
+			WithSourceScript(sandbox.scriptFor(layerBuildName)))
+{{- else }}
+			WithEnvironments([]string{cgoDisabled}))
+{{- end }}
+		if err != nil {
+			log.Fatalf("failed preparing layer %s: %v", layerBuildName, err)
+		}
+		_, err = builder.Build(ctx)
+{{- else }}
+		_, err = language.NewGo(layerBuildName, []string{"x86_64-linux"}).
+			WithBuildDirectory({{ printf "%q" .Layer.Source }}).
+			WithBuildPath(".").
+			WithBuildFlags("-ldflags='-s -w' -tags='lambda.norpc'").
+			WithSource(source(layerBuildName)).
+{{- if .PrivateModules }}
+			WithEnvironments(sandbox.environments(layerBuildName, cgoDisabled)).
+			WithSecrets(sandbox.secretsFor(layerBuildName)).
+			WithSourceScript(sandbox.scriptFor(layerBuildName)).
+{{- else }}
+			WithEnvironments([]string{cgoDisabled}).
+{{- end }}
+			Build(ctx)
+{{- end }}
+		if err != nil {
+			log.Fatalf("failed building layer %s: %v", layerBuildName, err)
+		}
+	}
+{{- end }}
 
 	if err := ctx.Run(); err != nil {
 		log.Fatalf("failed running vorpal: %v", err)
 	}
 }
-{{- if or .Lambdas .Services }}
+{{- if or .Lambdas .Services .Layer }}
 
 // source returns the source for the artifact called name: the project root
 // without the dist directory, where `just build` and `just package` write,
@@ -184,7 +228,7 @@ func source(name string) *api.ArtifactSource {
 	return &src
 }
 {{- end }}
-{{- if and .PrivateModules (or .Lambdas .Services) }}
+{{- if and .PrivateModules (or .Lambdas .Services .Layer) }}
 
 // privateModuleSandbox holds what a sandboxed build needs to fetch private Go
 // modules over HTTPS: the system CA bundle for git, and the runner's github.com
