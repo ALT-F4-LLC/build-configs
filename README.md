@@ -335,9 +335,11 @@ package-metadata refresh options together.
   the existing ALTF4LLC GitHub App to create a `contents: read` token scoped to
   those repositories, then expose Git URL rewrites only to the initialization
   step (`just init`, or `just build` for a module). The rewrites use environment
-  variables and do not write credentials or change module source URLs. This
-  Terraform setting is a repository-name list; Go templates use `privateModules`
-  as a glob string of Go module paths.
+  variables and do not write credentials or change module source URLs. They
+  rewrite only SSH sources beginning with `git@github.com:` or
+  `ssh://git@github.com/`; HTTPS sources and GitHub shorthand sources are not
+  rewritten by this option. This Terraform setting is a repository-name list;
+  Go templates use `privateModules` as a glob string of Go module paths.
 - `env` sets environment variables on the plan and apply jobs. Values may be
   GitHub expressions such as `${{ secrets.TF_VAR_PROVIDER_TOKEN }}`.
 - `plan.env` and `apply.env` overlay `env` for their respective jobs; an overlay
