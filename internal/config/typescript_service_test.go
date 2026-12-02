@@ -210,8 +210,10 @@ func TestTypeScriptServiceValidation(t *testing.T) {
 		{"duplicate service", func(c *TypeScriptServiceConfig) { c.Services = []string{"agent-mcp", "agent-mcp"} }, "unique"},
 		{"unsafe entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoint = "../main.ts" }, "entrypoint"},
 		{"wrong entrypoint extension", func(c *TypeScriptServiceConfig) { c.Entrypoint = "src/main.js" }, "entrypoint"},
+		{"reserved generated entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoint = "src/vorpal.ts" }, "reserved for the generated Vorpal program"},
 		{"unsafe service entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "../main.ts"} }, "entrypoints"},
 		{"wrong service entrypoint extension", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "src/main.js"} }, "entrypoints"},
+		{"reserved generated service entrypoint", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"agent-mcp": "src/vorpal.ts"} }, "reserved for the generated Vorpal program"},
 		{"entrypoint map names unknown service", func(c *TypeScriptServiceConfig) { c.Entrypoints = map[string]string{"other": "src/other.ts"} }, "not listed in services"},
 		{"duplicate fallback entrypoint", func(c *TypeScriptServiceConfig) { c.Services = []string{"api", "worker"} }, "same entrypoint"},
 		{"duplicate resolved entrypoint", func(c *TypeScriptServiceConfig) {

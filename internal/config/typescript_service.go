@@ -299,6 +299,9 @@ func validateTypeScriptServiceEntrypoint(field, entrypoint string) error {
 	if !typeScriptServiceEntrypointPattern.MatchString(entrypoint) || path.IsAbs(entrypoint) || slices.Contains(strings.Split(entrypoint, "/"), "..") || path.Clean(entrypoint) != entrypoint {
 		return fmt.Errorf("%s %q must be a relative TypeScript path without . or .. segments", field, entrypoint)
 	}
+	if entrypoint == typeScriptServiceVorpalProgram {
+		return fmt.Errorf("%s %q is reserved for the generated Vorpal program", field, entrypoint)
+	}
 	return nil
 }
 
