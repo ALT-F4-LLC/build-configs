@@ -872,8 +872,10 @@ merge. Without `image.repository`, CI still runs `check` and `build` (which
 packages all services), with no image publication jobs or recipes. Same-ref
 publication is serialized without cancelling an in-flight run. `main` uses
 the first seven characters of `GITHUB_SHA`; a release tag uses the unchanged
-Git tag. Docker-invalid tags are rejected; tags must be at most 122 characters
-so the architecture suffix fits the 128-character Docker limit.
+Git tag. Docker-invalid tags are rejected; release tags ending in `-amd64` or
+`-arm64` are also rejected because those suffixes are reserved for architecture
+tags. Tags must be at most 122 characters so the architecture suffix fits the
+128-character Docker limit.
 
 The template creates neither the ECR repository nor the IAM role. Quote
 `image.account` in YAML so it remains a string.

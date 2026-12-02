@@ -11,7 +11,13 @@ digest_pattern='^sha256:[a-f0-9]{64}$'
 image_tag() {
   local tag
   case "${GITHUB_REF:-}" in
-    refs/tags/*) tag="${GITHUB_REF#refs/tags/}" ;;
+    refs/tags/*)
+      tag="${GITHUB_REF#refs/tags/}"
+      if [[ "$tag" == *-amd64 || "$tag" == *-arm64 ]]; then
+        printf 'Git release tag must not end with reserved architecture suffix (-amd64 or -arm64): %s\n' "$tag" >&2
+        return 1
+      fi
+      ;;
     refs/heads/main) tag="${GITHUB_SHA:0:7}" ;;
     *) printf 'unsupported publishing ref: %s\n' "${GITHUB_REF:-<unset>}" >&2; return 1 ;;
   esac

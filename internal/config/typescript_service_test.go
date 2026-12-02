@@ -421,6 +421,11 @@ func TestTypeScriptServiceImageTagValidation(t *testing.T) {
 	if out, err := run("refs/tags/v1.2.3", "abcdef0123456789"); err != nil || !strings.Contains(out, "validated image tag: v1.2.3") {
 		t.Errorf("release tag validation = %q, %v", out, err)
 	}
+	for _, ref := range []string{"refs/tags/v1.2.3-amd64", "refs/tags/v1.2.3-arm64"} {
+		if out, err := run(ref, "abcdef0123456789"); err == nil || !strings.Contains(out, "reserved architecture suffix") {
+			t.Errorf("architecture-suffixed release tag %q was accepted: %q", ref, out)
+		}
+	}
 	for _, ref := range []string{"refs/tags/release/foo", "refs/tags/-bad", "refs/tags/" + strings.Repeat("a", 123)} {
 		if out, err := run(ref, "abcdef0123456789"); err == nil || !strings.Contains(out, "invalid Docker tag") {
 			t.Errorf("invalid ref %q was accepted: %q", ref, out)
