@@ -849,7 +849,8 @@ validated-name rules), `entrypoint` (defaults to `src/main.ts`), optional
 `entrypoints` (a service-name-to-relative-TypeScript-path map), and `image`.
 Each `entrypoints` key must occur in `services`; values follow the `entrypoint`
 path rules, omitted services use `entrypoint`, and resolved entrypoints must be
-unique across `services`. `image` accepts:
+unique across `services`. Entry points must be inside a directory such as
+`src/`; the generated `src/vorpal.ts` path is reserved. `image` accepts:
 `repository` (ECR path without the registry hostname), required `roleArn`,
 `account` (defaults to `677459762413`), `region` (defaults to `us-west-2`),
 `rootfs` (defaults to `linux-vorpal:latest`), `platforms` (defaults to
