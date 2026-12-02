@@ -48,6 +48,24 @@ jobs:
 {{- if .NeedsVorpalSetupForJob "build" }}
 {{ .VorpalSetupStepForJob "build" 6 }}
 {{- end }}
+      {{- if .PrivateModules }}
+      - id: module-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{"{{"}} vars.ALTF4LLC_GITHUB_APP_CLIENT_ID {{"}}"}}
+          owner: ${{"{{"}} github.repository_owner {{"}}"}}
+          repositories: "{{ .PrivateModulesRepositories }}"
+          permission-contents: read
+          private-key: ${{"{{"}} secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY {{"}}"}}
+      {{- end }}
       - uses: actions/checkout@v7
       - run: just build
+        {{- if .PrivateModules }}
+        env:
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{"{{"}} steps.module-token.outputs.token {{"}}"}}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: 'git@github.com:'
+          GIT_CONFIG_KEY_1: url.https://x-access-token:${{"{{"}} steps.module-token.outputs.token {{"}}"}}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_1: 'ssh://git@github.com/'
+        {{- end }}
         shell: bash .github/vorpal-shell.sh {0}

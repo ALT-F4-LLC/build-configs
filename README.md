@@ -330,6 +330,14 @@ package-metadata refresh options together.
   receives the token, as `GITHUB_TOKEN`: the plan job generates it but passes
   it to no step, because a plan runs the pull request's own code. The go-cobra-cli,
   go-lambda and go-service workflows read the same variable and secret.
+- `privateModules` is a non-empty list of repository names owned by
+  `github.repository_owner`. The Terraform and terraform-module workflows use
+  the existing ALTF4LLC GitHub App to create a `contents: read` token scoped to
+  those repositories, then expose Git URL rewrites only to the initialization
+  step (`just init`, or `just build` for a module). The rewrites use environment
+  variables and do not write credentials or change module source URLs. This
+  Terraform setting is a repository-name list; Go templates use `privateModules`
+  as a glob string of Go module paths.
 - `env` sets environment variables on the plan and apply jobs. Values may be
   GitHub expressions such as `${{ secrets.TF_VAR_PROVIDER_TOKEN }}`.
 - `plan.env` and `apply.env` overlay `env` for their respective jobs; an overlay

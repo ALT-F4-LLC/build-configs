@@ -33,7 +33,9 @@ func (TerraformModuleConfig) VorpalSourceIncludes() []string {
 
 type TerraformModuleConfig struct {
 	Config
-	Vorpal TerraformModuleVorpalConfig `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
+	PrivateModules        []string `json:"-" yaml:"-"`
+	privateModulesPresent bool
+	Vorpal                TerraformModuleVorpalConfig `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
 }
 
 func NewTerraformModuleConfig(c Config) TerraformModuleConfig {
@@ -63,6 +65,9 @@ func (c TerraformModuleConfig) renderMap() templates.RenderMap {
 }
 
 func (c TerraformModuleConfig) Render() error {
+	if err := validateTerraformPrivateModules(c.PrivateModules, c.privateModulesPresent || c.PrivateModules != nil); err != nil {
+		return err
+	}
 	files, err := templates.RenderTemplates(c.renderMap(), c)
 	if err != nil {
 		return err
