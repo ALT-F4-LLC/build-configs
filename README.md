@@ -775,6 +775,51 @@ The generated `cmd/vorpal/main.go` needs the Vorpal Go SDK at or after
 or later for a build that attaches the private module credential, as
 `go-lambda` does.
 
+### `typescript-service`
+
+`typescript-service` builds Bun/TypeScript services with the Vorpal TypeScript
+SDK and packages them into `OciImage` artifacts; it does not use a Dockerfile.
+The consumer owns `package.json`, `bun.lock`, `tsconfig.json` and service source.
+See [`examples/typescript-service`](./examples/typescript-service/build-configs.yaml).
+
+Parameters are `services` (defaults to `[<name>]` and uses the go-service
+validated-name rules), `entrypoint` (defaults to `src/main.ts`), and `image`:
+`repository` (ECR path without the registry hostname), required `roleArn`,
+`account` (defaults to `677459762413`), `region` (defaults to `us-west-2`),
+`rootfs` (defaults to `linux-vorpal:latest`), `platforms` (defaults to
+`[x86_64-linux, aarch64-linux]`), and optional `githubEnvironment`. Only the
+two Linux Vorpal systems are supported. Repository runner overrides apply
+before visibility defaults; per-job overrides win over both.
+
+The generated recipes include `install`, `lint`, `typecheck`, `test`,
+`secret-scan`, `doc-validate`, `check`, `build`, `package`, `package-all`,
+`package-image`, `push` and `merge-image`. CI builds natively for each selected
+architecture, publishes `<tag>-amd64` / `<tag>-arm64`, and merges the exact
+digests produced by that run. A single platform promotes its digest to the
+unqualified tag without a merge. Same-ref publication is serialized without
+cancelling an in-flight run. `main` uses the first seven characters of
+`GITHUB_SHA`; a release tag uses the unchanged Git tag. Docker-invalid tags
+are rejected; tags must be at most 122 characters so the architecture suffix
+fits the 128-character Docker limit.
+
+The template creates neither the ECR repository nor the IAM role. Quote
+`image.account` in YAML so it remains a string.
+
+The ECR trust policy requires `aud` = `sts.amazonaws.com`, `StringEquals` on
+`repo:<owner>/<repo>:ref:refs/heads/main`, and `StringLike` on
+`repo:<owner>/<repo>:ref:refs/tags/*`. Only `push` and `merge` on main/tag
+pushes receive the ECR role and `id-token: write`; PRs never assume it. Public
+hosted `check`/`build` retain go-service's registry-only Vorpal OIDC. Private
+ARC `check`/`build` use Pod Identity and request no GitHub OIDC. With
+`githubEnvironment`, the OIDC subject becomes
+`repo:<owner>/<repo>:environment:<name>` instead of the ref subject; the trust
+policy must match that subject and the environment should restrict deployment
+branches.
+
+The template does not generate `Vorpal.lock`: copy a compatible lock into the
+consumer repository and let CI produce the authoritative lock; never generate
+it locally. The consumer also owns its package manifest, Bun lock and tsconfig.
+
 ### `typescript-frontend`
 
 `typescript-frontend` scaffolds a static TypeScript frontend built with bun,

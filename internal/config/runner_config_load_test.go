@@ -41,6 +41,13 @@ func TestRunnerOverridesLoadFromYAMLAndJSONAcrossTemplates(t *testing.T) {
 			}},
 			extraJob: "push", extraRunner: PrivateRunner,
 		},
+		{template: TypeScriptServiceName, workflow: ".github/workflows/ci.yaml", mixedJob: "build-arm64",
+			parameters: map[string]any{"image": map[string]any{
+				"repository": "demo/service",
+				"roleArn":    "arn:aws:iam::677459762413:role/publish",
+			}},
+			extraJob: "push-arm64", extraRunner: PrivateRunner,
+		},
 		{template: TerraformName, workflow: ".github/workflows/terraform.yaml", mixedJob: "plan",
 			extraJob: "apply", extraRunner: PrivateRunner,
 		},

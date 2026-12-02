@@ -60,6 +60,14 @@ func TestRenderMapsListEveryFileOnceFromItsOwningSet(t *testing.T) {
 			},
 		},
 		{
+			template: TypeScriptServiceName,
+			rm:       NewTypeScriptServiceConfig(name).renderMap(),
+			owners: map[*template.Template][]string{
+				templates.AllCommonTemplates:    {".github/renovate.json"},
+				templates.VorpalCommonTemplates: vorpal,
+			},
+		},
+		{
 			template: TerraformModuleName,
 			rm:       NewTerraformModuleConfig(name).renderMap(),
 			owners: map[*template.Template][]string{

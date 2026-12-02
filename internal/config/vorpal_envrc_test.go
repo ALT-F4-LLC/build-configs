@@ -29,6 +29,7 @@ func TestVorpalEnvrcWatchesDeclaredSourceInputs(t *testing.T) {
 		{name: "terraform", config: NewTerraformConfig(Config{Name: "example"}), want: []string{"bun.lock", "bunfig.toml", "package.json", "src/vorpal.ts", "tsconfig.json"}},
 		{name: "terraform module", config: NewTerraformModuleConfig(Config{Name: "example"}), want: []string{"bun.lock", "bunfig.toml", "package.json", "src/vorpal.ts", "tsconfig.json"}},
 		{name: "typescript frontend", config: NewTypeScriptFrontendConfig(Config{Name: "example"}), want: []string{"bun.lock", "bunfig.toml", "package.json", "src/vorpal.ts", "tsconfig.json"}},
+		{name: "typescript service", config: NewTypeScriptServiceConfig(Config{Name: "example"}), want: []string{"bun.lock", "package.json", "src", "tsconfig.json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := templates.RenderTemplate(templates.VorpalCommonTemplates, ".envrc", tc.config)

@@ -44,6 +44,8 @@ const (
 	PrivateKubernetesARM64Runner = "altf4llc-k8s-arm64"
 	// PublicRunner is the GitHub-hosted runner public repositories run on.
 	PublicRunner = "ubuntu-latest"
+	// PublicARM64Runner is the GitHub-hosted ARM64 runner for public repositories.
+	PublicARM64Runner = "ubuntu-latest-arm64"
 	// setupVorpalAction installs and starts Vorpal on a runner that lacks it.
 	setupVorpalAction = "ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920"
 	// hostedVorpalVersion is the Vorpal release the setup action installs. The
@@ -332,6 +334,20 @@ func (c Config) GetTemplater() (Templater, error) {
 		}
 
 		// Then convert them back into the type for the templater selected
+		if err := json.Unmarshal(b, &tpl); err != nil {
+			return tpl, err
+		}
+		return tpl, nil
+
+	case TypeScriptServiceName:
+		if Debug {
+			fmt.Println("loading typescript-service templater")
+		}
+		tpl := NewTypeScriptServiceConfig(c)
+		b, err := json.Marshal(c.Parameters)
+		if err != nil {
+			return tpl, err
+		}
 		if err := json.Unmarshal(b, &tpl); err != nil {
 			return tpl, err
 		}
