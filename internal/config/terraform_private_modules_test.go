@@ -35,6 +35,11 @@ func TestTerraformPrivateModulesWorkflow(t *testing.T) {
 					if step.ID == "module-token" || hasPrivateModulesEnv(step.Env) {
 						t.Fatalf("%s job unexpectedly has private-module credentials", jobName)
 					}
+					if template == "terraform-module" && step.Uses == "actions/checkout@v7" {
+						if _, ok := step.With["persist-credentials"]; ok {
+							t.Fatalf("%s checkout changed without privateModules", jobName)
+						}
+					}
 				}
 			}
 		})
@@ -96,6 +101,15 @@ parameters:
 				t.Errorf("%s runs-on = %q, want %q", jobName, job.RunsOn, expectedRunner)
 			}
 			for _, step := range job.Steps {
+				if step.Uses == "actions/checkout@v7" {
+					if jobName == "build" {
+						if got := fmt.Sprint(step.With["persist-credentials"]); got != "false" {
+							t.Errorf("build checkout persist-credentials = %q, want false", got)
+						}
+					} else if _, ok := step.With["persist-credentials"]; ok {
+						t.Errorf("%s checkout changed for privateModules", jobName)
+					}
+				}
 				if jobName == "build" && step.Run == "just build" {
 					assertPrivateModulesEnv(t, step.Env)
 				} else if hasPrivateModulesEnv(step.Env) {

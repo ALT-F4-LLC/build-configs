@@ -59,6 +59,10 @@ jobs:
           private-key: ${{"{{"}} secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY {{"}}"}}
       {{- end }}
       - uses: actions/checkout@v7
+        {{- if .PrivateModules }}
+        with:
+          persist-credentials: false
+        {{- end }}
       - run: just build
         {{- if .PrivateModules }}
         env:

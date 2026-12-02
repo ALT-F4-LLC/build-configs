@@ -164,6 +164,8 @@ jobs:
           permission-contents: read
           private-key: ${{ secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY }}
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: just build
         env:
           GIT_CONFIG_COUNT: "2"
