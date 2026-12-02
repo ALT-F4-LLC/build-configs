@@ -312,7 +312,7 @@ secret-scan:
     gitleaks detect --no-banner --redact
 
 doc-validate:
-    rumdl check --no-cache --deny-config-warnings .
+    rumdl check --no-cache --deny-config-warnings --exclude "node_modules" .
 
 build service: install
     #!/usr/bin/env bash

@@ -133,7 +133,12 @@ func TestTypeScriptServiceJustRecipesInstallAndPackageNatively(t *testing.T) {
 		t.Fatalf("read generated justfile: %v", err)
 	}
 	contents := string(justfile)
-	for _, want := range []string{"check: install lint typecheck", "build service: install", "package-image:"} {
+	for _, want := range []string{
+		"check: install lint typecheck",
+		"build service: install",
+		"package-image:",
+		"rumdl check --no-cache --deny-config-warnings --exclude \"node_modules\" .",
+	} {
 		if !strings.Contains(contents, want) {
 			t.Errorf("generated justfile omits %q", want)
 		}
