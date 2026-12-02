@@ -1,9 +1,6 @@
 name: typescript-service-arm64-proof
 
 on:
-  push:
-    branches:
-      - devin/1796172801-eng-480-arm64-proof
   pull_request:
     branches:
       - main
@@ -14,18 +11,22 @@ on:
 jobs:
   package-image-arm64:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: altf4llc-k8s-arm64
+    runs-on: ubuntu-latest-arm64
     permissions:
       contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          audience: sts.amazonaws.com
+          aws-region: us-west-2
+          role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-build-configs-vorpal
       - uses: ALT-F4-LLC/setup-vorpal-action@0.2.1
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
           version: 0.6.0
-        env:
-          AWS_REGION: us-west-2
+      - uses: actions/checkout@v7
       - name: Verify runner and Docker daemon architecture
         run: |
           host_arch=$(uname -m)
