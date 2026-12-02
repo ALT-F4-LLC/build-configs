@@ -83,7 +83,7 @@ jobs:
         shell: bash .github/vorpal-shell.sh {0}
       {{- end }}
       {{- end }}
-{{- if or .Lambdas .Services .Artifacts }}
+{{- if or .Lambdas .Services .Artifacts .Layer }}
 
   build:
     if: {{ .ForkGuardedIf "" }}
@@ -100,7 +100,7 @@ jobs:
 {{ .VorpalSetupStepForJob "build" 6 }}
 {{- end }}
       - uses: actions/checkout@v7
-      {{- if and .Lambdas (.NeedsZipInstallForJob "build") }}
+      {{- if and (or .Lambdas .Layer) (.NeedsZipInstallForJob "build") }}
       - name: Install zip for Lambda packaging
         run: sudo apt-get update && sudo apt-get install -y zip
       {{- end }}
@@ -137,6 +137,10 @@ jobs:
       - run: just package "{{ . }}"
         shell: bash .github/vorpal-shell.sh {0}
       {{- end }}
+      {{- if .Layer }}
+      - run: just package-layer
+        shell: bash .github/vorpal-shell.sh {0}
+      {{- end }}
       {{- if .PrivateModules }}
       - run: rm -f ~/.netrc
         if: always()
@@ -149,7 +153,46 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       {{- end }}
-  {{ range .Deploy }}
+      {{- if .Layer }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lambda-dist
+          path: "{{ .Layer.ZipPath }}"
+          if-no-files-found: error
+          retention-days: 7
+      {{- end }}
+  {{- if .Layer }}
+  publish-layer:
+    if: {{ $.ForkGuardedIf "github.event_name == 'push' && github.ref == 'refs/heads/main'" }}
+    permissions:
+      id-token: write
+      contents: read
+    needs:
+      - build
+    runs-on: {{ .RunnerForJob "publish-layer" }}
+    steps:
+{{- if .NeedsVorpalSetupForJob "publish-layer" }}
+{{ .VorpalSetupStepForJob "publish-layer" 6 }}
+{{- end }}
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: "{{ .Layer.Publish.Region }}"
+          role-to-assume: "{{ .Layer.Publish.RoleARN }}"
+      - uses: actions/download-artifact@v8
+        with:
+          name: lambda-dist
+          path: "{{ .Layer.ZipDirectory }}"
+      - run: >-
+          aws lambda publish-layer-version
+          --layer-name "{{ .Layer.Name }}"
+          --zip-file "fileb://{{ .Layer.ZipPath }}"
+          --compatible-runtimes {{ .Layer.CompatibleRuntimeArgs }}
+          --compatible-architectures {{ .Layer.CompatibleArchitectureArgs }}
+          --region "{{ .Layer.Publish.Region }}"
+        shell: bash .github/vorpal-shell.sh {0}
+  {{- end }}
+{{ if not .Layer }}  {{ end }}{{ range .Deploy }}
   deploy-{{ .Environment }}:
     if: {{ $.ForkGuardedIf .If }}
     {{- if .GithubEnvironment }}

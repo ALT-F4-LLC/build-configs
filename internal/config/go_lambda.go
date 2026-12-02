@@ -44,6 +44,7 @@ type GoLambdaConfig struct {
 	// `just package-artifact <name>`, as a step of the build job. Unlike services they
 	// do not pass through the generated vorpal program's Go() hook.
 	Artifacts []string             `json:"artifacts,omitempty" yaml:"artifacts,omitempty"`
+	Layer     *GoLambdaLayerConfig `json:"layer,omitempty" yaml:"layer,omitempty"`
 	OpenAPI   OpenAPIConfig        `json:"openapi,omitempty" yaml:"openapi,omitempty"`
 	Vorpal    GoLambdaVorpalConfig `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
 }
@@ -62,7 +63,7 @@ type GoLambdaVorpalConfig struct {
 	// ExcludeTools removes default tools by name (`jq`) or full alias
 	// (`jq:1.8.1`).
 	ExcludeTools []string `json:"excludeTools,omitempty" yaml:"excludeTools,omitempty"`
-	// Includes narrows the source of every lambda and service artifact to
+	// Includes narrows the source of every lambda, service and layer artifact to
 	// these paths, relative to the project root. The excludes (top-level
 	// dist, .env, .direnv and .claude) apply either way; unset, go-lambda
 	// sends every other path and go-service an allowlist.
@@ -124,6 +125,11 @@ func (c GoLambdaConfig) Render() error {
 	for _, service := range c.Services {
 		if slices.Contains(c.Lambdas, service) {
 			return fmt.Errorf("%q is listed in both lambdas and services; a name can be only one", service)
+		}
+	}
+	if c.Layer != nil {
+		if err := c.Layer.validate(c); err != nil {
+			return err
 		}
 	}
 

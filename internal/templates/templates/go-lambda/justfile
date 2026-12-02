@@ -57,6 +57,20 @@ package profile:
     rm -f dist/{{"{{"}} profile {{"}}"}}/lambda.zip
     (cd dist/{{"{{"}} profile {{"}}"}} && zip lambda.zip bootstrap)
 
+{{ if .Layer -}}
+package-layer:
+    #!/usr/bin/env bash
+    set -euxo pipefail
+    project_dir="$(pwd)"
+    OUTPUT=$(vorpal build --system x86_64-linux --path '{{ .Layer.BuildName }}')
+    mkdir -p "dist/layer-package/{{ .Layer.TargetDirectory }}" "{{ .Layer.ZipDirectory }}"
+    install -m 0755 "$OUTPUT/bin/{{ .Layer.BuildName }}" "dist/layer-package/{{ .Layer.Target }}"
+    archive_dir="$(mktemp -d "$project_dir/{{ .Layer.ZipDirectory }}/.layer-package.XXXXXX")"
+    trap 'rm -rf -- "$archive_dir"' EXIT
+    (cd dist/layer-package && zip -q -r "$archive_dir/layer.zip" "{{ .Layer.Target }}")
+    mv -f -- "$archive_dir/layer.zip" "$project_dir/{{ .Layer.ZipPath }}"
+
+{{ end -}}
 {{ if or .Services .Artifacts -}}
 package-artifact name:
     vorpal build --path '{{"{{"}} name {{"}}"}}'
@@ -65,6 +79,9 @@ package-artifact name:
 package-all:
     {{- range .Lambdas }}
     just package "{{.}}"
+    {{- end }}
+    {{- if .Layer }}
+    just package-layer
     {{- end }}
 
 deploy environment lambda:

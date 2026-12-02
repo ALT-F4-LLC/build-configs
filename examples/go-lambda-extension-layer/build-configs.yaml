@@ -1,0 +1,16 @@
+---
+name: loki-lambda-layer
+template: go-lambda
+visibility: private
+parameters:
+  lambdas: []
+  layer:
+    name: altf4llc-lambda-loki-telemetry-api
+    source: .
+    target: extensions/loki-lambda-layer
+    zipPath: dist/extension.zip
+    compatibleRuntimes: [provided.al2023]
+    compatibleArchitectures: [x86_64]
+    publish:
+      region: us-west-2
+      roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-loki-lambda-layer
