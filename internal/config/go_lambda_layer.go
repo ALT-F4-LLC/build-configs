@@ -73,6 +73,9 @@ func (l GoLambdaLayerConfig) validate(c GoLambdaConfig) error {
 	if !validGoLambdaLayerPath(l.ZipPath) || !strings.HasPrefix(l.ZipPath, "dist/") || path.Ext(l.ZipPath) != ".zip" {
 		return fmt.Errorf("layer.zipPath %q must be a repository-relative .zip path under dist/ without parent traversal", l.ZipPath)
 	}
+	if hasHiddenGoLambdaLayerPathPart(l.ZipPath) {
+		return fmt.Errorf("layer.zipPath %q must not contain hidden path components; upload-artifact excludes them by default", l.ZipPath)
+	}
 	if len(l.CompatibleRuntimes) == 0 {
 		return fmt.Errorf("layer.compatibleRuntimes must contain at least one Lambda runtime")
 	}
@@ -163,4 +166,13 @@ func validGoLambdaLayerPath(value string) bool {
 		}
 	}
 	return true
+}
+
+func hasHiddenGoLambdaLayerPathPart(value string) bool {
+	for _, part := range strings.Split(value, "/") {
+		if strings.HasPrefix(part, ".") {
+			return true
+		}
+	}
+	return false
 }

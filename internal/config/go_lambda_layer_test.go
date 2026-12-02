@@ -177,6 +177,20 @@ func TestGoLambdaLayerValidation(t *testing.T) {
 			},
 		},
 		{
+			name: "hidden zip file",
+			want: "hidden",
+			mutate: func(c *GoLambdaConfig) {
+				c.Layer.ZipPath = "dist/.extension.zip"
+			},
+		},
+		{
+			name: "hidden zip directory",
+			want: "hidden",
+			mutate: func(c *GoLambdaConfig) {
+				c.Layer.ZipPath = "dist/.release/extension.zip"
+			},
+		},
+		{
 			name: "lambda build name collision",
 			want: "conflicts",
 			mutate: func(c *GoLambdaConfig) {
