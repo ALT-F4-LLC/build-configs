@@ -373,9 +373,6 @@ func main() {
 
 	sandbox := newPrivateModuleSandbox(ctx.GetTargetStr(), ctx.GetArtifactName())
 
-	if ctx.GetTargetStr() != "x86_64-linux" {
-		log.Fatalf("layer build requires x86_64-linux, got %s", ctx.GetTargetStr())
-	}
 	layerBuildName := "loki-lambda-layer"
 	_, err = language.NewGo(layerBuildName, []string{"x86_64-linux"}).
 		WithBuildDirectory(".").
@@ -604,6 +601,7 @@ package-layer:
     project_dir="$(pwd)"
     OUTPUT=$(vorpal build --system x86_64-linux --path 'loki-lambda-layer')
     mkdir -p "dist/layer-package/extensions" "dist"
+    test -x "$OUTPUT/bin/loki-lambda-layer"
     install -m 0755 "$OUTPUT/bin/loki-lambda-layer" "dist/layer-package/extensions/loki-lambda-layer"
     archive_dir="$(mktemp -d "$project_dir/dist/.layer-package.XXXXXX")"
     trap 'rm -rf -- "$archive_dir"' EXIT
