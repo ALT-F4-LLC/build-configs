@@ -387,6 +387,12 @@ func (c Config) GetTemplater() (Templater, error) {
 		if err := json.Unmarshal(b, &tpl); err != nil {
 			return tpl, err
 		}
+		privateModules, present, err := terraformPrivateModulesFromParameters(c.Parameters)
+		if err != nil {
+			return tpl, err
+		}
+		tpl.GitHub.PrivateModules = privateModules
+		tpl.GitHub.privateModulesPresent = present
 		return tpl, nil
 
 	case TypeScriptFrontendName:
@@ -423,6 +429,12 @@ func (c Config) GetTemplater() (Templater, error) {
 		if err := json.Unmarshal(b, &tpl); err != nil {
 			return tpl, err
 		}
+		privateModules, present, err := terraformPrivateModulesFromParameters(c.Parameters)
+		if err != nil {
+			return tpl, err
+		}
+		tpl.PrivateModules = privateModules
+		tpl.privateModulesPresent = present
 		return tpl, nil
 	}
 
