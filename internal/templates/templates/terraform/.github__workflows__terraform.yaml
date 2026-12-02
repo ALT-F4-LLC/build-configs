@@ -81,6 +81,16 @@ jobs:
         owner: ${{"{{"}} github.repository_owner {{"}}"}}
         private-key: ${{"{{"}} secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY {{"}}"}}
     {{- end }}
+    {{- if .GitHub.PrivateModules }}
+    - id: module-token
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{"{{"}} vars.ALTF4LLC_GITHUB_APP_CLIENT_ID {{"}}"}}
+        owner: ${{"{{"}} github.repository_owner {{"}}"}}
+        repositories: {{ .YAMLQuote .GitHub.PrivateModulesRepositories }}
+        permission-contents: read
+        private-key: ${{"{{"}} secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY {{"}}"}}
+    {{- end }}
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
@@ -98,6 +108,14 @@ jobs:
       {{- end }}
 {{- end }}
     - run: just init
+      {{- if .GitHub.PrivateModules }}
+      env:
+        GIT_CONFIG_COUNT: "2"
+        GIT_CONFIG_KEY_0: url.https://x-access-token:${{"{{"}} steps.module-token.outputs.token {{"}}"}}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_0: 'git@github.com:'
+        GIT_CONFIG_KEY_1: url.https://x-access-token:${{"{{"}} steps.module-token.outputs.token {{"}}"}}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_1: 'ssh://git@github.com/'
+      {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
     - run: just validate
       shell: bash .github/vorpal-shell.sh {0}
@@ -237,6 +255,16 @@ jobs:
         owner: ${{"{{"}} github.repository_owner {{"}}"}}
         private-key: ${{"{{"}} secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY {{"}}"}}
     {{- end }}
+    {{- if .GitHub.PrivateModules }}
+    - id: module-token
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{"{{"}} vars.ALTF4LLC_GITHUB_APP_CLIENT_ID {{"}}"}}
+        owner: ${{"{{"}} github.repository_owner {{"}}"}}
+        repositories: {{ .YAMLQuote .GitHub.PrivateModulesRepositories }}
+        permission-contents: read
+        private-key: ${{"{{"}} secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY {{"}}"}}
+    {{- end }}
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
@@ -257,6 +285,14 @@ jobs:
       {{- end }}
 {{- end }}
     - run: TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init
+      {{- if .GitHub.PrivateModules }}
+      env:
+        GIT_CONFIG_COUNT: "2"
+        GIT_CONFIG_KEY_0: url.https://x-access-token:${{"{{"}} steps.module-token.outputs.token {{"}}"}}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_0: 'git@github.com:'
+        GIT_CONFIG_KEY_1: url.https://x-access-token:${{"{{"}} steps.module-token.outputs.token {{"}}"}}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_1: 'ssh://git@github.com/'
+      {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
     - run: just apply
       {{- if .GitHub.AppToken }}

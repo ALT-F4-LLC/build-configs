@@ -22,6 +22,7 @@ func TestTerraformModuleSnapshot(t *testing.T) {
 	}{
 		{name: "private", golden: "terraform-module.golden", config: "name: example-module\ntemplate: terraform-module\n"},
 		{name: "public", golden: "terraform-module-public.golden", config: "name: example-module\ntemplate: terraform-module\nvisibility: public\n"},
+		{name: "private modules", golden: "terraform-module-private-modules.golden", config: "name: example-module\ntemplate: terraform-module\nparameters:\n  github:\n    privateModules: [module-one, module-two]\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			golden, err := filepath.Abs(filepath.Join("testdata", tc.golden))
