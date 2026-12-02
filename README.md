@@ -344,6 +344,9 @@ package-metadata refresh options together.
   GitHub expressions such as `${{ secrets.TF_VAR_PROVIDER_TOKEN }}`.
 - `plan.env` and `apply.env` overlay `env` for their respective jobs; an overlay
   replaces the shared value for the same key, so each job emits each key once.
+- With `privateModules` enabled, the init/build step sets `GIT_CONFIG_COUNT=2`
+  and Git config indexes 0 and 1. Those step-level values replace same-named
+  inherited variables; additional indexed Git config entries are not merged.
 - `plan.steps` and `apply.steps` add named `run` steps after checkout and the
   AWS identity check, before Terraform initialization. Each step uses the
   Vorpal shell and may set its own `env`.
