@@ -471,6 +471,49 @@ builds and uploads no lambda. `deploy` with an empty `lambdas` is an error,
 whatever else the project builds, because there is no zip to deploy. A
 project with no lambdas, services or artifacts renders no `build` job.
 
+#### Extension Layers
+
+An optional `layer` builds a Go extension from the configured package path,
+stages the executable at its ZIP-relative `target`, and writes the archive to
+`zipPath`. For a layer-only project, set `lambdas: []` explicitly: omitting it
+retains the default function scaffold. The target basename is the executable
+and Vorpal artifact name.
+
+```yaml
+parameters:
+  lambdas: []
+  layer:
+    name: altf4llc-lambda-loki-telemetry-api
+    source: .
+    target: extensions/loki-lambda-layer
+    zipPath: dist/extension.zip
+    compatibleRuntimes: [provided.al2023]
+    compatibleArchitectures: [x86_64]
+    publish:
+      region: us-west-2
+      roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-loki-lambda-layer
+```
+
+The layer build explicitly targets `x86_64-linux` (Go `linux/amd64`) with
+`CGO_ENABLED=0` and the Go 1.27.4 toolchain pinned by the Vorpal SDK. The
+`compatibleArchitectures` metadata must remain `[x86_64]`. Pull requests build,
+test and package only; a separate OIDC job publishes the layer only on pushes
+to `main`, using the configured role and region.
+
+For a configured layer, `vorpal.includes` must match `go.mod` and `go.sum`.
+The validator cannot infer every file a source package compiles or embeds from
+`layer.source`; include those files yourself. A missing file will fail the Go
+build. Vorpal matches includes as literal path substrings, not globs.
+
+When onboarding a consumer, add `github.com/ALT-F4-LLC/vorpal/sdk/go` at the
+version used by the generated template, plus the consumer's required Go/AWS
+SDK modules, to that repository's own `go.mod` and `go.sum`. Copy only
+`Vorpal.lock` from a `go-lambda` repository using the matching Vorpal SDK
+version, then validate it in the consumer's CI. Do not copy a donor's Go module
+files or generate the lock locally. Generation also does not remove files left
+by the consumer, so retire its legacy `.github/workflows/build-deploy.yaml`
+during migration to avoid retaining a second layer publisher.
+
 #### Vorpal SDK Floor
 
 The generated `cmd/vorpal/main.go` calls `config.SYSTEMS`, which the Vorpal Go
@@ -585,7 +628,7 @@ top-level `.env`, `.direnv` and `.claude`. Vorpal ignores `.gitignore` and
 uploads the source to the registry. Excludes match whole path components from
 the project root, not globs, so `.env.local` and a nested `cmd/api/.env`
 still go in. Every other path stays in the source by
-default. `vorpal.includes` narrows every lambda and service source to the
+default. `vorpal.includes` narrows every lambda, service and layer source to the
 listed paths, relative to the project root, and the excludes still apply:
 
 ```yaml
@@ -598,11 +641,12 @@ parameters:
       - go.sum
 ```
 
-The list applies to every lambda and service alike. Vorpal matches each entry
-as a path prefix, so `cmd` covers everything under `cmd/`; write entries
-without a leading `./`. The list must cover every path the Go build compiles
-or embeds, including the OpenAPI client output (`pkg/client` by default) and
-files `generate` writes. `vorpal.includes` does not change the
+The list applies to every lambda, service and layer alike. Vorpal matches each
+entry as a literal substring of the file path, not as a glob; `cmd` matches
+files under `cmd/`, but can also match unrelated paths containing `cmd`.
+Write entries without a leading `./`. The list must cover every path the Go
+build compiles or embeds, including the OpenAPI client output (`pkg/client` by
+default) and files `generate` writes. `vorpal.includes` does not change the
 `[source] includes` list in `Vorpal.toml`, which scopes the Vorpal program
 itself.
 
