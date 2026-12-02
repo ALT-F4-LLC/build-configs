@@ -94,7 +94,9 @@
         with:
           logout: true
           registry: {{ .Registry }}
-      - uses: docker/setup-buildx-action@v3
+      - env:
+          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
+        uses: docker/setup-buildx-action@v3
       - uses: actions/download-artifact@v8
         with:
           path: ${{"{{"}} runner.temp {{"}}"}}/digests
