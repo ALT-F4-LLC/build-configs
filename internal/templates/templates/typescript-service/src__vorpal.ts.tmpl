@@ -29,7 +29,8 @@ const entrypoints: Partial<Record<string, string>> = {
 {{- end }}
 };
 function entrypointForService(service: string): string {
-  return entrypoints[service] ?? entrypoint;
+  const mappedEntrypoint = Object.hasOwn(entrypoints, service) ? entrypoints[service] : undefined;
+  return mappedEntrypoint ?? entrypoint;
 }
 const sourceIncludes = [
 {{- range .SourceIncludes }}

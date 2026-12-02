@@ -482,7 +482,8 @@ const entrypoint = "src/main.ts";
 const entrypoints: Partial<Record<string, string>> = {
 };
 function entrypointForService(service: string): string {
-  return entrypoints[service] ?? entrypoint;
+  const mappedEntrypoint = Object.hasOwn(entrypoints, service) ? entrypoints[service] : undefined;
+  return mappedEntrypoint ?? entrypoint;
 }
 const sourceIncludes = [
   "bun.lock",
