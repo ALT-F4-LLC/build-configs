@@ -27,6 +27,21 @@ func typeScriptServiceRender(t *testing.T, cfg TypeScriptServiceConfig) {
 	}
 }
 
+func TestTypeScriptServiceArrayLiteralsRespectBiomeLineWidth(t *testing.T) {
+	if got, want := typeScriptStringArrayLiteral("const services = ", []string{"api", "constructor"}), `["api", "constructor"]`; got != want {
+		t.Errorf("compact services = %q, want %q", got, want)
+	}
+
+	longService := strings.Repeat("a", 90)
+	if got, want := typeScriptStringArrayLiteral("const services = ", []string{longService, "another"}), "[\n  \""+longService+"\",\n  \"another\",\n]"; got != want {
+		t.Errorf("expanded services = %q, want %q", got, want)
+	}
+
+	if got := typeScriptArrayLiteral("const imageTargets: ImageTarget[] = ", nil); got != "[]" {
+		t.Errorf("empty image targets = %q, want []", got)
+	}
+}
+
 func TestTypeScriptServiceDefaultsAndConfigLoad(t *testing.T) {
 	cfg := NewTypeScriptServiceConfig(Config{Name: "agentic-mcp-services", Template: TypeScriptServiceName})
 	if !slices.Equal(cfg.Services, []string{"agentic-mcp-services"}) {

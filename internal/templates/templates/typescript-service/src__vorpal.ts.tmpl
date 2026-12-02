@@ -17,31 +17,15 @@ type ImageTarget = { artifact: string; system: string };
 const systems = SYSTEMS;
 const shellArtifact = {{ printf "%q" .DevEnvironment }};
 const imageArtifact = {{ printf "%q" .ImageArtifact }};
-const services = [
-{{- range .Services }}
-  {{ printf "%q" . }},
-{{- end }}
-];
+const services = {{ .ServicesLiteral }};
 const entrypoint = {{ printf "%q" .Entrypoint }};
-const entrypoints: Partial<Record<string, string>> = {
-{{- range $service, $entrypoint := .Entrypoints }}
-  {{ printf "%q" $service }}: {{ printf "%q" $entrypoint }},
-{{- end }}
-};
+const entrypoints: Partial<Record<string, string>> = {{ .EntrypointsLiteral }};
 function entrypointForService(service: string): string {
   const mappedEntrypoint = Object.hasOwn(entrypoints, service) ? entrypoints[service] : undefined;
   return mappedEntrypoint ?? entrypoint;
 }
-const sourceIncludes = [
-{{- range .SourceIncludes }}
-  {{ printf "%q" . }},
-{{- end }}
-];
-const imageTargets: ImageTarget[] = [
-{{- range .ImageTargets }}
-  { artifact: {{ printf "%q" $.ImageArtifact }}, system: {{ printf "%q" .System }} },
-{{- end }}
-];
+const sourceIncludes = {{ .SourceIncludesLiteral }};
+const imageTargets: ImageTarget[] = {{ .ImageTargetsLiteral }};
 
 async function main(): Promise<void> {
   const context = ConfigContext.create();
