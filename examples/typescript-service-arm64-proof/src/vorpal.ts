@@ -17,22 +17,14 @@ type ImageTarget = { artifact: string; system: string };
 const systems = SYSTEMS;
 const shellArtifact = "typescript-service-arm64-proof-dev";
 const imageArtifact = "typescript-service-arm64-proof-image";
-const services = [
-  "typescript-service-arm64-proof",
-];
+const services = ["typescript-service-arm64-proof"];
 const entrypoint = "src/main.ts";
-const entrypoints: Partial<Record<string, string>> = {
-};
+const entrypoints: Partial<Record<string, string>> = {};
 function entrypointForService(service: string): string {
   const mappedEntrypoint = Object.hasOwn(entrypoints, service) ? entrypoints[service] : undefined;
   return mappedEntrypoint ?? entrypoint;
 }
-const sourceIncludes = [
-  "bun.lock",
-  "package.json",
-  "src",
-  "tsconfig.json",
-];
+const sourceIncludes = ["bun.lock", "package.json", "src", "tsconfig.json"];
 const imageTargets: ImageTarget[] = [
   { artifact: "typescript-service-arm64-proof-image", system: "x86_64-linux" },
   { artifact: "typescript-service-arm64-proof-image", system: "aarch64-linux" },

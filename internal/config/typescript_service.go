@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
@@ -17,6 +18,7 @@ const (
 	typeScriptServiceVorpalProgram    = "src/vorpal.ts"
 	typeScriptServiceDefaultRootfs    = "linux-vorpal:latest"
 	typeScriptServicePublishCondition = "github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))"
+	typeScriptServiceBiomeLineWidth   = 100
 )
 
 var (
@@ -122,6 +124,67 @@ func (c TypeScriptServiceConfig) ImageTargets() []TypeScriptServiceImageTarget {
 		})
 	}
 	return targets
+}
+
+func (c TypeScriptServiceConfig) ServicesLiteral() string {
+	return typeScriptStringArrayLiteral("const services = ", c.Services)
+}
+
+func (c TypeScriptServiceConfig) EntrypointsLiteral() string {
+	if len(c.Entrypoints) == 0 {
+		return "{}"
+	}
+	services := make([]string, 0, len(c.Entrypoints))
+	for service := range c.Entrypoints {
+		services = append(services, service)
+	}
+	sort.Strings(services)
+	properties := make([]string, 0, len(services))
+	for _, service := range services {
+		properties = append(properties, fmt.Sprintf("%q: %q", service, c.Entrypoints[service]))
+	}
+	return "{\n  " + strings.Join(properties, ",\n  ") + ",\n}"
+}
+
+func (c TypeScriptServiceConfig) SourceIncludesLiteral() string {
+	return typeScriptStringArrayLiteral("const sourceIncludes = ", c.SourceIncludes())
+}
+
+func (c TypeScriptServiceConfig) ImageTargetsLiteral() string {
+	targets := c.ImageTargets()
+	elements := make([]string, 0, len(targets))
+	for _, target := range targets {
+		elements = append(elements, typeScriptImageTargetLiteral(target))
+	}
+	return typeScriptArrayLiteral("const imageTargets: ImageTarget[] = ", elements)
+}
+
+func typeScriptStringArrayLiteral(prefix string, values []string) string {
+	elements := make([]string, 0, len(values))
+	for _, value := range values {
+		elements = append(elements, fmt.Sprintf("%q", value))
+	}
+	return typeScriptArrayLiteral(prefix, elements)
+}
+
+func typeScriptImageTargetLiteral(target TypeScriptServiceImageTarget) string {
+	compact := fmt.Sprintf("{ artifact: %q, system: %q }", target.ImageArtifact, target.System)
+	if len("  "+compact+",") <= typeScriptServiceBiomeLineWidth {
+		return compact
+	}
+	return fmt.Sprintf("{\n    artifact: %q,\n    system: %q,\n  }", target.ImageArtifact, target.System)
+}
+
+func typeScriptArrayLiteral(prefix string, elements []string) string {
+	compact := "[" + strings.Join(elements, ", ") + "]"
+	if !strings.Contains(compact, "\n") && len(prefix+compact+";") <= typeScriptServiceBiomeLineWidth {
+		return compact
+	}
+	lines := make([]string, 0, len(elements))
+	for _, element := range elements {
+		lines = append(lines, "  "+element+",")
+	}
+	return "[\n" + strings.Join(lines, "\n") + "\n]"
 }
 
 func (c TypeScriptServiceConfig) HasImage() bool                { return c.Image.Repository != "" }

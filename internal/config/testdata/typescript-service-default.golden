@@ -354,24 +354,15 @@ type ImageTarget = { artifact: string; system: string };
 const systems = SYSTEMS;
 const shellArtifact = "example-service-dev";
 const imageArtifact = "example-service-image";
-const services = [
-  "example-service",
-];
+const services = ["example-service"];
 const entrypoint = "src/main.ts";
-const entrypoints: Partial<Record<string, string>> = {
-};
+const entrypoints: Partial<Record<string, string>> = {};
 function entrypointForService(service: string): string {
   const mappedEntrypoint = Object.hasOwn(entrypoints, service) ? entrypoints[service] : undefined;
   return mappedEntrypoint ?? entrypoint;
 }
-const sourceIncludes = [
-  "bun.lock",
-  "package.json",
-  "src",
-  "tsconfig.json",
-];
-const imageTargets: ImageTarget[] = [
-];
+const sourceIncludes = ["bun.lock", "package.json", "src", "tsconfig.json"];
+const imageTargets: ImageTarget[] = [];
 
 async function main(): Promise<void> {
   const context = ConfigContext.create();
