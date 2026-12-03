@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 const typeScriptServicePublishRole = "arn:aws:iam::677459762413:role/altf4llc-gha-agentic-mcp-services"
@@ -290,6 +292,50 @@ func TestTypeScriptServiceValidation(t *testing.T) {
 			err := cfg.validate()
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("validate error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTypeScriptServiceSmokeTestOmissionAndEmptyYAML(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		smokeTestYAML  string
+		wantSmokeIsNil bool
+	}{
+		{name: "omitted", wantSmokeIsNil: true},
+		{name: "explicit empty", smokeTestYAML: "    smokeTest: []\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configYAML := "name: demo\n" +
+				"template: " + TypeScriptServiceName + "\n" +
+				"parameters:\n" +
+				"  image:\n" +
+				"    repository: example/service\n" +
+				"    roleArn: " + typeScriptServicePublishRole + "\n" +
+				tc.smokeTestYAML
+			var config Config
+			if err := yaml.Unmarshal([]byte(configYAML), &config); err != nil {
+				t.Fatalf("parse config YAML: %v", err)
+			}
+			templater, err := config.GetTemplater()
+			if err != nil {
+				t.Fatalf("GetTemplater: %v", err)
+			}
+			service, ok := templater.(TypeScriptServiceConfig)
+			if !ok {
+				t.Fatalf("templater is %T, want TypeScriptServiceConfig", templater)
+			}
+			if gotNil := service.Image.SmokeTest == nil; gotNil != tc.wantSmokeIsNil {
+				t.Fatalf("image.smokeTest nil = %t, want %t", gotNil, tc.wantSmokeIsNil)
+			}
+			err = service.validate()
+			if tc.wantSmokeIsNil {
+				if err != nil {
+					t.Fatalf("omitted smokeTest should validate: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "non-empty argv array") {
+				t.Fatalf("explicit empty smokeTest validation error = %v, want non-empty argv array", err)
 			}
 		})
 	}

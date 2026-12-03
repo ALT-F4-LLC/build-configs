@@ -339,6 +339,9 @@ func (c TypeScriptServiceConfig) validate() error {
 		}
 		seenPlatforms[platform] = true
 	}
+	if c.Image.SmokeTest != nil && len(c.Image.SmokeTest) == 0 {
+		return errors.New("image.smokeTest must be a non-empty argv array")
+	}
 	if len(c.Image.SmokeTest) > 0 {
 		if c.Image.SmokeTest[0] == "" {
 			return errors.New("image.smokeTest must start with a non-empty executable")
