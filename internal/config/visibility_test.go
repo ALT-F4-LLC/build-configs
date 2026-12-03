@@ -34,12 +34,13 @@ type visibilityStep struct {
 }
 
 type visibilityJob struct {
-	If          string            `yaml:"if"`
-	Needs       any               `yaml:"needs"`
-	Environment any               `yaml:"environment"`
-	Permissions map[string]string `yaml:"permissions"`
-	RunsOn      string            `yaml:"runs-on"`
-	Steps       []visibilityStep  `yaml:"steps"`
+	If             string            `yaml:"if"`
+	Needs          any               `yaml:"needs"`
+	Environment    any               `yaml:"environment"`
+	Permissions    map[string]string `yaml:"permissions"`
+	RunsOn         string            `yaml:"runs-on"`
+	TimeoutMinutes int               `yaml:"timeout-minutes"`
+	Steps          []visibilityStep  `yaml:"steps"`
 }
 
 type visibilityWorkflow struct {

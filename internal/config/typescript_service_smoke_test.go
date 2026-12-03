@@ -67,6 +67,9 @@ func TestTypeScriptServiceSmokeWorkflowUsesManifestAndNativeJobs(t *testing.T) {
 		if job.RunsOn != cfg.RunnerForPlatform(jobName, target.System) {
 			t.Errorf("%s runs on %q, want native runner %q", jobName, job.RunsOn, cfg.RunnerForPlatform(jobName, target.System))
 		}
+		if job.TimeoutMinutes != 10 {
+			t.Errorf("%s timeout = %d minutes, want 10", jobName, job.TimeoutMinutes)
+		}
 		if !workflowNeeds(job, "merge") {
 			t.Errorf("%s does not depend on manifest merge: %#v", jobName, job.Needs)
 		}
@@ -117,6 +120,9 @@ func TestTypeScriptServiceSinglePlatformSmokeRunsAfterPush(t *testing.T) {
 	smoke := workflow.Jobs["smoke-arm64"]
 	if !workflowNeeds(smoke, "push-arm64") {
 		t.Fatalf("single-platform smoke job needs %#v, want push-arm64", smoke.Needs)
+	}
+	if smoke.TimeoutMinutes != 10 {
+		t.Errorf("single-platform smoke timeout = %d minutes, want 10", smoke.TimeoutMinutes)
 	}
 	foundPushDigest, foundSmokeDigest := false, false
 	for _, step := range workflow.Jobs["push-arm64"].Steps {

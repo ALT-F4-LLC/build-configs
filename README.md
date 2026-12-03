@@ -869,7 +869,8 @@ image. They select and pull the architecture-specific child by digest, verify
 the host, Docker daemon and image platforms, and run the exact argv with
 container networking disabled. The first element is used as Docker's explicit
 entrypoint; remaining elements are passed as separate arguments, without shell
-evaluation. The runner still needs network access to authenticate and pull from
+evaluation. Each smoke job has a 10-minute timeout, including setup and the
+image pull. The runner still needs network access to authenticate and pull from
 ECR. Without `image.smokeTest`, generated output is unchanged.
 
 The generated recipes include `install`, `lint`, `typecheck`, `test`,

@@ -786,6 +786,7 @@ jobs:
       contents: read
       id-token: write
     runs-on: altf4llc-k8s
+    timeout-minutes: 10
     steps:
       - name: Install GitHub CLI
         env:
@@ -859,6 +860,7 @@ jobs:
       contents: read
       id-token: write
     runs-on: altf4llc-k8s-arm64
+    timeout-minutes: 10
     steps:
       - name: Install GitHub CLI
         env:
