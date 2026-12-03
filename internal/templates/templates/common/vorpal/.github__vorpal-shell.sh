@@ -8,4 +8,5 @@
 # environment. The activate script sets PATH, then runs its arguments.
 set -euo pipefail
 
-exec "$(vorpal build --path {{ .ShellQuotedDevEnvironment }})/bin/activate" bash -e "$1"
+environment_path=$(vorpal build --path {{ .ShellQuotedDevEnvironment }})
+exec "$environment_path/bin/activate" bash -e "$1"
