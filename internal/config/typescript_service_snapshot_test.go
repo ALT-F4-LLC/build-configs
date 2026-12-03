@@ -25,6 +25,11 @@ func TestTypeScriptServiceSnapshots(t *testing.T) {
 			config: "name: example-service\ntemplate: typescript-service\nparameters:\n  image:\n    repository: example/service\n    roleArn: arn:aws:iam::677459762413:role/publish\n",
 		},
 		{
+			name:   "image-smoke-test",
+			golden: "typescript-service-image-smoke.golden",
+			config: "name: example-service\ntemplate: typescript-service\nparameters:\n  image:\n    repository: example/service\n    roleArn: arn:aws:iam::677459762413:role/publish\n    smokeTest: [\"agent-mcp\", \"--help\"]\n",
+		},
+		{
 			name:   "tags",
 			golden: "typescript-service-tags.golden",
 			config: "name: example-service\ntemplate: typescript-service\nparameters:\n  image:\n    repository: example/service\n    roleArn: arn:aws:iam::677459762413:role/publish\n    githubEnvironment: release\n    platforms: [aarch64-linux]\n",

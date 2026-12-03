@@ -1,6 +1,8 @@
 package config
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -8,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
 )
@@ -43,6 +46,12 @@ type TypeScriptServiceImageConfig struct {
 	Region            string   `json:"region,omitempty" yaml:"region,omitempty"`
 	GithubEnvironment string   `json:"githubEnvironment,omitempty" yaml:"githubEnvironment,omitempty"`
 	Platforms         []string `json:"platforms,omitempty" yaml:"platforms,omitempty"`
+	SmokeTest         []string `json:"smokeTest,omitempty" yaml:"smokeTest,omitempty"`
+}
+
+func (c TypeScriptServiceImageConfig) SmokeTestArgvBase64() string {
+	argv, _ := json.Marshal(c.SmokeTest)
+	return base64.StdEncoding.EncodeToString(argv)
 }
 
 type TypeScriptServiceImageTarget struct {
@@ -330,8 +339,27 @@ func (c TypeScriptServiceConfig) validate() error {
 		}
 		seenPlatforms[platform] = true
 	}
+	if c.Image.SmokeTest != nil && len(c.Image.SmokeTest) == 0 {
+		return errors.New("image.smokeTest must be a non-empty argv array")
+	}
+	if len(c.Image.SmokeTest) > 0 {
+		if c.Image.SmokeTest[0] == "" {
+			return errors.New("image.smokeTest must start with a non-empty executable")
+		}
+		for i, arg := range c.Image.SmokeTest {
+			if !utf8.ValidString(arg) {
+				return fmt.Errorf("image.smokeTest argument %d is not valid UTF-8", i)
+			}
+			if strings.ContainsRune(arg, '\x00') {
+				return fmt.Errorf("image.smokeTest argument %d contains a NUL byte", i)
+			}
+		}
+	}
 
 	if c.Image.Repository == "" {
+		if len(c.Image.SmokeTest) > 0 {
+			return errors.New("image.smokeTest requires image.repository")
+		}
 		if c.Image.RoleARN != "" || c.Image.GithubEnvironment != "" {
 			return errors.New("image.roleArn and image.githubEnvironment take effect only with image.repository; set it or remove them")
 		}
@@ -372,7 +400,7 @@ func validateTypeScriptServiceEntrypoint(field, entrypoint string) error {
 }
 
 func (c TypeScriptServiceConfig) renderMap() templates.RenderMap {
-	return templates.RenderMap{
+	renderMap := templates.RenderMap{
 		templates.AllCommonTemplates: {
 			".github/renovate.json",
 		},
@@ -386,6 +414,10 @@ func (c TypeScriptServiceConfig) renderMap() templates.RenderMap {
 			".github/scripts/publish-image.sh",
 		},
 	}
+	if len(c.Image.SmokeTest) > 0 {
+		renderMap[templates.ImagePublisherTemplates] = append(renderMap[templates.ImagePublisherTemplates], ".github/scripts/smoke-image.sh")
+	}
+	return renderMap
 }
 
 func (c TypeScriptServiceConfig) Render() error {

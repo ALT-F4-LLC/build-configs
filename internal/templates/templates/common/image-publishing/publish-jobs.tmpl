@@ -51,7 +51,7 @@
           DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
           REGISTRY: {{ $.Registry }}
         run: docker logout "$REGISTRY"
-{{- if $.HasMultipleImageTargets }}
+{{- if or $.HasMultipleImageTargets $.Image.SmokeTest }}
       - uses: actions/upload-artifact@v7
         with:
           name: image-digest-{{ .Arch }}
@@ -107,10 +107,81 @@
           REGISTRY: {{ .Registry }}
         run: just merge-image "$REGISTRY"
         shell: bash .github/vorpal-shell.sh {0}
+{{- if .Image.SmokeTest }}
+      - name: Capture immutable image index digest
+        env:
+          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
+          REGISTRY: {{ .Registry }}
+          REPOSITORY: {{ .Image.Repository }}
+        run: bash .github/scripts/smoke-image.sh capture-index "$REGISTRY" "$REPOSITORY"{{ range .ImageTargets }} {{ .Arch }}{{ end }}
+        shell: bash .github/vorpal-shell.sh {0}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image-index-digest
+          path: ${{"{{"}} runner.temp {{"}}"}}/digests/index
+          if-no-files-found: error
+          retention-days: 1
+{{- end }}
       - if: always()
         env:
           DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
           REGISTRY: {{ .Registry }}
         run: docker logout "$REGISTRY"
+{{- end }}
+{{- if .Image.SmokeTest }}
+{{- range .ImageTargets }}
+{{ $smokeJob := printf "smoke-%s" .Arch }}
+
+  {{ $smokeJob }}:
+    if: {{ $.PublishJobIf }}
+{{- if $.Image.GithubEnvironment }}
+    environment: "{{ $.Image.GithubEnvironment }}"
+{{- end }}
+    needs: [{{ if $.HasMultipleImageTargets }}merge{{ else }}{{ .PushJob }}{{ end }}]
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: {{ $.RunnerForPlatform $smokeJob .System }}
+    timeout-minutes: 10
+    steps:
+{{ $.VorpalSetupStepForPlatform $smokeJob .System 6 }}
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: {{ if $.HasMultipleImageTargets }}image-index-digest{{ else }}image-digest-{{ .Arch }}{{ end }}
+          path: ${{"{{"}} runner.temp {{"}}"}}/digests
+      - name: Prepare Vorpal environment
+        run: just --version
+        shell: bash .github/vorpal-shell.sh {0}
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: {{ $.Image.Region }}
+          role-duration-seconds: 900
+          role-to-assume: {{ $.Image.RoleARN }}
+      - env:
+          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
+        uses: docker/login-action@v3
+        with:
+          logout: true
+          registry: {{ $.Registry }}
+{{- if $.HasMultipleImageTargets }}
+      - env:
+          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
+        uses: docker/setup-buildx-action@v3
+{{- end }}
+      - env:
+          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
+          REGISTRY: {{ $.Registry }}
+          REPOSITORY: {{ $.Image.Repository }}
+          ARCH: {{ .Arch }}
+          SMOKE_TEST_ARGV_BASE64: {{ $.Image.SmokeTestArgvBase64 }}
+        run: bash .github/scripts/smoke-image.sh run "$REGISTRY" "$REPOSITORY" "$ARCH" "$SMOKE_TEST_ARGV_BASE64"
+        shell: bash .github/vorpal-shell.sh {0}
+      - if: always()
+        env:
+          DOCKER_CONFIG: ${{"{{"}} runner.temp {{"}}"}}/docker
+          REGISTRY: {{ $.Registry }}
+        run: docker logout "$REGISTRY"
+{{- end }}
 {{- end -}}
 {{end}}

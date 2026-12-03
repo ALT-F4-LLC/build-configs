@@ -854,12 +854,24 @@ unique across `services`. Entry points must be inside a directory such as
 `repository` (ECR path without the registry hostname), required `roleArn`,
 `account` (defaults to `677459762413`), `region` (defaults to `us-west-2`),
 `rootfs` (defaults to `linux-vorpal:latest`), `platforms` (defaults to
-`[x86_64-linux, aarch64-linux]`), and optional `githubEnvironment`. The
-development environment and service artifacts retain the TypeScript SDK's
-supported Linux and Darwin host systems; OCI images are built only for the two
-Linux systems. Repository runner overrides apply before visibility defaults;
-per-job overrides win over both. When `image.repository` is absent, CI still
-runs `check` and a `build` job that packages all configured services.
+`[x86_64-linux, aarch64-linux]`), optional `githubEnvironment`, and optional
+`smokeTest` argv array. The development environment and service artifacts retain
+the TypeScript SDK's supported Linux and Darwin host systems; OCI images are
+built only for the two Linux systems. Repository runner overrides apply before
+visibility defaults; per-job overrides win over both. When `image.repository`
+is absent, CI still runs `check` and a `build` job that packages all configured
+services.
+
+`image.smokeTest` is an optional, non-empty argv array such as
+`["agent-mcp", "--help"]`. When configured, native smoke jobs run after the
+multi-platform manifest is published, or after the push for a single-platform
+image. They select and pull the architecture-specific child by digest, verify
+the host, Docker daemon and image platforms, and run the exact argv with
+container networking disabled. The first element is used as Docker's explicit
+entrypoint; remaining elements are passed as separate arguments, without shell
+evaluation. Each smoke job has a 10-minute timeout, including setup and the
+image pull. The runner still needs network access to authenticate and pull from
+ECR. Without `image.smokeTest`, generated output is unchanged.
 
 The generated recipes include `install`, `lint`, `typecheck`, `test`,
 `secret-scan`, `doc-validate`, `check`, `build`, `package` and `package-all`.
@@ -869,7 +881,10 @@ With `image.repository`, they also include `package-image`, `push` and
 `merge-image`; CI builds natively for each selected architecture, publishes
 `<tag>-amd64` / `<tag>-arm64`, and merges the exact digests produced by that
 run. A single platform promotes its digest to the unqualified tag without a
-merge. Without `image.repository`, CI still runs `check` and `build` (which
+merge. When `image.smokeTest` is set, the merge job hands smoke jobs an
+immutable index digest from the same run, avoiding mutable-tag races; a
+single-platform smoke job instead consumes its push digest directly. Without
+`image.repository`, CI still runs `check` and `build` (which
 packages all services), with no image publication jobs or recipes. Same-ref
 publication is serialized without cancelling an in-flight run. `main` uses
 the first seven characters of `GITHUB_SHA`; a release tag uses the unchanged
