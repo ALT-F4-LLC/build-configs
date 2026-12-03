@@ -16,3 +16,4 @@ parameters:
     platforms:
       - x86_64-linux
       - aarch64-linux
+    smokeTest: ["agent-mcp", "--help"]

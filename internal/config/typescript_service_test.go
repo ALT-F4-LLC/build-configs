@@ -270,6 +270,19 @@ func TestTypeScriptServiceValidation(t *testing.T) {
 		{"invalid image repository", func(c *TypeScriptServiceConfig) { c.Image.Repository = "Org/Bad" }, "image.repository"},
 		{"missing image role", func(c *TypeScriptServiceConfig) { c.Image.RoleARN = "" }, "image.roleArn"},
 		{"invalid environment", func(c *TypeScriptServiceConfig) { c.Image.GithubEnvironment = "prod/environment" }, "githubEnvironment"},
+		{"smoke test requires image repository", func(c *TypeScriptServiceConfig) {
+			c.Image.Repository = ""
+			c.Image.SmokeTest = []string{"agent-mcp", "--help"}
+		}, "image.smokeTest requires image.repository"},
+		{"smoke test requires executable", func(c *TypeScriptServiceConfig) {
+			c.Image.SmokeTest = []string{"", "--help"}
+		}, "non-empty executable"},
+		{"smoke test rejects NUL", func(c *TypeScriptServiceConfig) {
+			c.Image.SmokeTest = []string{"agent-mcp", "bad\x00arg"}
+		}, "NUL byte"},
+		{"smoke test rejects invalid UTF-8", func(c *TypeScriptServiceConfig) {
+			c.Image.SmokeTest = []string{"agent-mcp", string([]byte{0xff})}
+		}, "valid UTF-8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := typeScriptServiceImageConfig()
