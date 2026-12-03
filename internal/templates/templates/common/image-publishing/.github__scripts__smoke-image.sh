@@ -62,7 +62,7 @@ capture_index() {
   fi
   tag=$(image_tag)
   image="$registry/$repository"
-  index_digest=$(docker buildx imagetools inspect --format '{{"{{"}}.Digest{{"}}"}}' "$image:$tag")
+  index_digest=$(docker buildx imagetools inspect --format '{{"{{"}}.Manifest.Digest{{"}}"}}' "$image:$tag")
   validate_digest "$index_digest"
   manifest=$(docker buildx imagetools inspect --raw "$image@$index_digest")
   for arch in "$@"; do
