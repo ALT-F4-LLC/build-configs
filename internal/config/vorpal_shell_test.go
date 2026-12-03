@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -16,44 +15,65 @@ func TestVorpalShellPreservesBuildFailure(t *testing.T) {
 	writeVorpalShellTestExecutable(t, filepath.Join(binDir, "vorpal"), "#!/bin/sh\nprintf '%s\\n' 'Vorpal build failed' >&2\nexit 42\n")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	var stderr bytes.Buffer
-	cmd := exec.Command("bash", shellPath, filepath.Join(t.TempDir(), "step.sh"))
+	stepPath := filepath.Join(t.TempDir(), "step.sh")
+	if err := os.WriteFile(stepPath, []byte("printf 'step ran\\n'\n"), 0o600); err != nil {
+		t.Fatalf("write step script: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command("bash", shellPath, stepPath) //nolint:gosec // executes the generated wrapper with test-controlled fixture paths
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
-		t.Fatalf("shell error = %v, want exit status 42", err)
+		t.Fatalf("shell error = %v, want exit status 42 (stdout: %q, stderr: %q)", err, stdout.String(), stderr.String())
 	}
 	if got := exitErr.ExitCode(); got != 42 {
-		t.Errorf("shell exit status = %d, want 42 (stderr: %s)", got, stderr.String())
+		t.Errorf("shell exit status = %d, want 42", got)
 	}
-	if !strings.Contains(stderr.String(), "Vorpal build failed") {
-		t.Errorf("stderr = %q, want the Vorpal diagnostic", stderr.String())
+	if got, want := stderr.String(), "Vorpal build failed\n"; got != want {
+		t.Errorf("stderr = %q, want exactly %q", got, want)
+	}
+	if got := stdout.String(); got != "" {
+		t.Errorf("stdout = %q, want empty output because activation and the step must not run", got)
 	}
 }
 
-func TestVorpalShellRunsStepThroughActivation(t *testing.T) {
+func TestVorpalShellRunsStepThroughActivationWithErrexit(t *testing.T) {
 	shellPath := renderVorpalShellForTest(t)
-	activationRoot := filepath.Join(t.TempDir(), "dev")
+	activationRoot := filepath.Join(t.TempDir(), "environment with spaces")
 	writeVorpalShellTestExecutable(t, filepath.Join(activationRoot, "bin", "activate"), "#!/bin/sh\n[ \"$1\" = bash ] || exit 41\n[ \"$2\" = -e ] || exit 42\nexec \"$@\"\n")
 	binDir := t.TempDir()
 	writeVorpalShellTestExecutable(t, filepath.Join(binDir, "vorpal"), "#!/bin/sh\nprintf '%s\\n' \"$VORPAL_ACTIVATION_ROOT\"\n")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("VORPAL_ACTIVATION_ROOT", activationRoot)
 
-	stepPath := filepath.Join(t.TempDir(), "step.sh")
-	if err := os.WriteFile(stepPath, []byte("printf 'step ran\\n'\n"), 0o600); err != nil {
+	stepPath := filepath.Join(t.TempDir(), "step directory with spaces", "step script.sh")
+	if err := os.MkdirAll(filepath.Dir(stepPath), 0o700); err != nil {
+		t.Fatalf("create step directory: %v", err)
+	}
+	if err := os.WriteFile(stepPath, []byte("printf 'step ran\\n'\n(exit 23)\nprintf 'step continued\\n'\n"), 0o600); err != nil {
 		t.Fatalf("write step script: %v", err)
 	}
 
-	var stdout bytes.Buffer
-	cmd := exec.Command("bash", shellPath, stepPath)
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command("bash", shellPath, stepPath) //nolint:gosec // executes the generated wrapper with test-controlled fixture paths
 	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("run shell: %v (stdout: %q)", err, stdout.String())
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("shell error = %v, want propagated exit status 23 (stdout: %q, stderr: %q)", err, stdout.String(), stderr.String())
+	}
+	if got := exitErr.ExitCode(); got != 23 {
+		t.Errorf("shell exit status = %d, want 23", got)
 	}
 	if got, want := stdout.String(), "step ran\n"; got != want {
-		t.Errorf("step output = %q, want %q", got, want)
+		t.Errorf("step output = %q, want %q; bash -e must stop after the failing command", got, want)
+	}
+	if got := stderr.String(); got != "" {
+		t.Errorf("stderr = %q, want empty output", got)
 	}
 }
 
@@ -75,7 +95,10 @@ func writeVorpalShellTestExecutable(t *testing.T, path, contents string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("create %s: %v", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, []byte(contents), 0o700); err != nil {
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+	if err := os.Chmod(path, 0o700); err != nil { //nolint:gosec // test stubs must be executable
+		t.Fatalf("make %s executable: %v", path, err)
 	}
 }
