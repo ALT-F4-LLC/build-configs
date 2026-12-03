@@ -8,4 +8,5 @@
 # environment. The activate script sets PATH, then runs its arguments.
 set -euo pipefail
 
-exec "$(vorpal build --path 'typescript-service-arm64-proof-dev')/bin/activate" bash -e "$1"
+environment_path=$(vorpal build --path 'typescript-service-arm64-proof-dev')
+exec "$environment_path/bin/activate" bash -e "$1"

@@ -81,7 +81,7 @@ func TestGoCobraCliRendersExecutableVorpalShellForDevEnvironment(t *testing.T) {
 	}
 
 	got := goCobraCliReadFile(t, goCobraCliVorpalShellPath)
-	for _, want := range []string{`"$(vorpal build --path 'demo-dev')/bin/activate"`, `bash -e "$1"`} {
+	for _, want := range []string{"environment_path=$(vorpal build --path 'demo-dev')", `exec "$environment_path/bin/activate"`, `bash -e "$1"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%s does not contain %s:\n%s", goCobraCliVorpalShellPath, want, got)
 		}
