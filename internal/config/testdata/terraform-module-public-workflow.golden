@@ -44,7 +44,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gh-bin"
           install -m 0755 "$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh" "$RUNNER_TEMP/gh-bin/gh"
           echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
-      - uses: ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920
+      - uses: ALT-F4-LLC/setup-vorpal-action@4a9d06d1bbb23d9ba2ba521f98f84bc8c8961527
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
@@ -92,7 +92,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gh-bin"
           install -m 0755 "$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh" "$RUNNER_TEMP/gh-bin/gh"
           echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
-      - uses: ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920
+      - uses: ALT-F4-LLC/setup-vorpal-action@4a9d06d1bbb23d9ba2ba521f98f84bc8c8961527
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry

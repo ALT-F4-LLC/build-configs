@@ -47,7 +47,7 @@ const (
 	// PublicARM64Runner is the GitHub-hosted ARM64 runner for public repositories.
 	PublicARM64Runner = "ubuntu-latest-arm64"
 	// setupVorpalAction installs and starts Vorpal on a runner that lacks it.
-	setupVorpalAction = "ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920"
+	setupVorpalAction = "ALT-F4-LLC/setup-vorpal-action@4a9d06d1bbb23d9ba2ba521f98f84bc8c8961527"
 	// hostedVorpalVersion is the Vorpal release the setup action installs. The
 	// templates are written and tested against it.
 	hostedVorpalVersion  = "0.6.0"
