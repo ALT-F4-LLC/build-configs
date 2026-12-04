@@ -78,6 +78,12 @@ jobs:
         run: just package-image
         shell: bash .github/vorpal-shell.sh {0}
         working-directory: examples/typescript-service-arm64-proof
+      - name: Verify Crane reads the native image archive
+        run: |
+          crane version
+          crane validate --fast --tarball dist/typescript-service-arm64-proof-image/image.tar
+        shell: bash .github/vorpal-shell.sh {0}
+        working-directory: examples/typescript-service-arm64-proof
       - name: Inspect native image architecture
         env:
           SYSTEM: ${{ matrix.system }}

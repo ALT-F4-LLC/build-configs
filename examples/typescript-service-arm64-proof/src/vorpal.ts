@@ -41,6 +41,7 @@ async function main(): Promise<void> {
         just,
         await context.fetchArtifactAlias("gitleaks:8.30.1"),
         await context.fetchArtifactAlias("rumdl:0.3.2"),
+        await context.fetchArtifactAlias("crane:0.22.1"),
       ])
       .build(context);
   } else if (services.includes(target)) {

@@ -1,12 +1,16 @@
 package config
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -566,52 +570,150 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 		t.Fatalf("mkdir fake bin: %v", err)
 	}
 	calls := filepath.Join(root, "docker-calls")
-	digest := "sha256:" + strings.Repeat("a", 64)
-	fakeDocker := "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$DOCKER_CALLS\"\nif [[ \"$*\" == *'image push'* ]]; then printf 'digest: " + digest + " size: 1\\n'; fi\n"
-	dockerPath := filepath.Join(bin, "docker")
-	if err := os.WriteFile(dockerPath, []byte(fakeDocker), 0o600); err != nil {
-		t.Fatalf("write fake docker: %v", err)
-	}
-	if err := os.Chmod(dockerPath, 0o700); err != nil { //nolint:gosec // the test-local Docker stub must be executable
-		t.Fatalf("make fake docker executable: %v", err)
-	}
-	imageArtifact := "agentic-mcp-services-image"
-	imageDir := filepath.Join("dist", imageArtifact)
-	if err := os.MkdirAll(imageDir, 0o700); err != nil {
-		t.Fatalf("mkdir image artifact: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(imageDir, "image.tar"), []byte("fixture"), 0o600); err != nil {
-		t.Fatalf("write image tar fixture: %v", err)
+	const registry = "registry.example"
+	const imageArtifact = "agentic-mcp-services-image"
+	const amdDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const armDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for name, body := range map[string]string{
+		"docker": `printf '%s\n' "$*" >> "$DOCKER_CALLS"
+[[ "$1 $2" == "buildx imagetools" ]]
+`,
+		"crane": `[[ "$1" == push ]]
+shift
+if [[ "$1" != --image-refs ]]; then
+  [[ "$MODE" == promote && "$2" == "$IMAGE:abcdef0" && "$(cat "$1")" == amd64 ]]
+  printf '%s\n' "$2" >> "$STUB_DIR/promoted"
+  exit 0
+fi
+[[ $# == 4 ]]
+arch=$(cat "$3")
+case "$arch" in
+  amd64) digest=` + amdDigest + ` ;;
+  arm64) digest=` + armDigest + ` ;;
+  *) exit 1 ;;
+esac
+[[ "$4" == "$IMAGE:abcdef0-$arch" ]]
+if [[ "$MODE" == concurrent ]]; then
+  touch "$STUB_DIR/$arch"
+  # Neither push can finish until both have reached the shared stub.
+  while [[ ! -f "$STUB_DIR/amd64" || ! -f "$STUB_DIR/arm64" ]]; do
+    if (( SECONDS >= 10 )); then
+      printf 'timed out waiting for both publishers\n' >&2
+      exit 1
+    fi
+    sleep 0.01
+  done
+fi
+if [[ "$MODE" == invalid-ref ]]; then
+  printf '%s' "wrong.example/repo@$digest" > "$2"
+else
+  printf '%s' "$IMAGE@$digest" > "$2"
+fi
+if [[ "$MODE" == fail ]]; then exit 42; fi
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/usr/bin/env bash\nset -euo pipefail\n"+body), 0o700); err != nil { //nolint:gosec // test-local stubs must be executable
+			t.Fatalf("write %s stub: %v", name, err)
+		}
 	}
 	runnerTemp := filepath.Join(root, "runner-temp")
 	if err := os.Mkdir(runnerTemp, 0o700); err != nil {
 		t.Fatalf("mkdir runner temp: %v", err)
 	}
-	baseEnv := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "DOCKER_CALLS="+calls, "RUNNER_TEMP="+runnerTemp, "GITHUB_REF=refs/heads/main", "GITHUB_SHA=abcdef0123456789")
-	script := filepath.Join(".github", "scripts", "publish-image.sh")
-	cmd := exec.Command("bash", script, "push", "registry.example", cfg.Image.Repository, "amd64", imageArtifact, "false") //nolint:gosec // script and arguments are controlled by this test
-	cmd.Env = baseEnv
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("push command failed: %v\n%s", err, output)
+	if err := os.WriteFile(calls, nil, 0o600); err != nil {
+		t.Fatalf("create shared daemon log: %v", err)
 	}
-	gotDigest, err := os.ReadFile(filepath.Join(runnerTemp, "digests", "amd64")) //nolint:gosec // reads the digest file created under t.TempDir
+	baseEnv := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"DOCKER_CALLS="+calls, "GITHUB_REF=refs/heads/main", "GITHUB_SHA=abcdef0123456789",
+		"STUB_DIR="+root, "IMAGE="+registry+"/"+cfg.Image.Repository)
+	script, err := filepath.Abs(filepath.Join(".github", "scripts", "publish-image.sh"))
 	if err != nil {
-		t.Fatalf("read pushed digest: %v", err)
-	}
-	if strings.TrimSpace(string(gotDigest)) != digest {
-		t.Fatalf("captured digest = %q, want %q", gotDigest, digest)
-	}
-
-	digestDir := filepath.Join(root, "merge-digests")
-	if err := os.Mkdir(digestDir, 0o700); err != nil {
-		t.Fatalf("mkdir digest dir: %v", err)
+		t.Fatal(err)
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
-		if err := os.WriteFile(filepath.Join(digestDir, arch), []byte(digest+"\n"), 0o600); err != nil {
-			t.Fatalf("write %s digest: %v", arch, err)
+		imageDir := filepath.Join(root, arch, "dist", imageArtifact)
+		if err := os.MkdirAll(imageDir, 0o700); err != nil {
+			t.Fatalf("mkdir image artifact: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(imageDir, "image.tar"), []byte(arch), 0o600); err != nil {
+			t.Fatalf("write image tar fixture: %v", err)
 		}
 	}
-	cmd = exec.Command("bash", script, "merge", "registry.example", cfg.Image.Repository, digestDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
+	push := func(arch, mode, temp, promote string) (string, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "bash", script, "push", registry, cfg.Image.Repository, arch, imageArtifact, promote) //nolint:gosec // script and arguments are controlled by this test
+		cmd.Dir = filepath.Join(root, arch)
+		cmd.Env = append(slices.Clone(baseEnv), "RUNNER_TEMP="+temp, "MODE="+mode)
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	assertTemp := func(temp string, want ...string) {
+		t.Helper()
+		entries, err := os.ReadDir(temp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		if !slices.Equal(names, want) {
+			t.Fatalf("runner temp entries = %q, want %q", names, want)
+		}
+	}
+	results := make(chan error, 2)
+	for _, arch := range []string{"amd64", "arm64"} {
+		go func() {
+			out, err := push(arch, "concurrent", runnerTemp, "false")
+			if err != nil {
+				err = fmt.Errorf("push %s: %w\n%s", arch, err, out)
+			}
+			results <- err
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	assertTemp(runnerTemp, "digests")
+	digestDir := filepath.Join(runnerTemp, "digests")
+	for arch, digest := range map[string]string{"amd64": amdDigest, "arm64": armDigest} {
+		got, err := os.ReadFile(filepath.Join(digestDir, arch)) //nolint:gosec // reads the digest file created under t.TempDir
+		if err != nil || string(got) != digest+"\n" {
+			t.Fatalf("captured %s digest = %q, %v; want %q", arch, got, err, digest)
+		}
+	}
+
+	for _, mode := range []string{"fail", "invalid-ref"} {
+		temp := t.TempDir()
+		if err := os.Mkdir(filepath.Join(temp, "image-push-amd64.unowned"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out, err := push("amd64", mode, temp, "false")
+		var exitErr *exec.ExitError
+		if mode == "fail" && (!errors.As(err, &exitErr) || exitErr.ExitCode() != 42) {
+			t.Errorf("push failure lost exit status 42: %v\n%s", err, out)
+		}
+		if mode == "invalid-ref" && (err == nil || !strings.Contains(out, "could not read pushed image digest")) {
+			t.Errorf("push accepted a digest for another repository: %v\n%s", err, out)
+		}
+		assertTemp(temp, "image-push-amd64.unowned")
+	}
+	promotionTemp := t.TempDir()
+	if out, err := push("amd64", "promote", promotionTemp, "true"); err != nil {
+		t.Fatalf("single-platform promotion failed: %v\n%s", err, out)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "promoted")); err != nil || string(got) != registry+"/"+cfg.Image.Repository+":abcdef0\n" {
+		t.Fatalf("promotion destination = %q, %v", got, err)
+	}
+	assertTemp(promotionTemp, "digests")
+	if got, err := os.ReadFile(calls); err != nil || len(got) != 0 {
+		t.Fatalf("push touched the shared Docker daemon: %q, %v", got, err)
+	}
+
+	cmd := exec.Command("bash", script, "merge", registry, cfg.Image.Repository, digestDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
 	cmd.Env = baseEnv
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("merge command failed: %v\n%s", err, output)
@@ -620,7 +722,8 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	if err != nil {
 		t.Fatalf("read docker call log: %v", err)
 	}
-	if !strings.Contains(string(callLog), "imagetools create --tag registry.example/agentic-mcp-services/agent-mcp:abcdef0 registry.example/agentic-mcp-services/agent-mcp@"+digest) {
+	image := registry + "/" + cfg.Image.Repository
+	if !strings.Contains(string(callLog), "imagetools create --tag "+image+":abcdef0 "+image+"@"+amdDigest+" "+image+"@"+armDigest+"\n") {
 		t.Errorf("merge did not use captured digests:\n%s", callLog)
 	}
 
