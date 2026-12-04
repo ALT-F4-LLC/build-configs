@@ -565,6 +565,15 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	cfg := typeScriptServiceImageConfig()
 	typeScriptServiceRender(t, cfg)
 	root := t.TempDir()
+	stubFiles, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatalf("open stub directory: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := stubFiles.Close(); err != nil {
+			t.Errorf("close stub directory: %v", err)
+		}
+	})
 	bin := filepath.Join(root, "bin")
 	if err := os.Mkdir(bin, 0o700); err != nil {
 		t.Fatalf("mkdir fake bin: %v", err)
@@ -705,11 +714,11 @@ if [[ "$MODE" == fail ]]; then exit 42; fi
 	if out, err := push("amd64", "promote", promotionTemp, "true"); err != nil {
 		t.Fatalf("single-platform promotion failed: %v\n%s", err, out)
 	}
-	if got, err := os.ReadFile(filepath.Join(root, "promoted")); err != nil || string(got) != registry+"/"+cfg.Image.Repository+":abcdef0\n" {
+	if got, err := stubFiles.ReadFile("promoted"); err != nil || string(got) != registry+"/"+cfg.Image.Repository+":abcdef0\n" {
 		t.Fatalf("promotion destination = %q, %v", got, err)
 	}
 	assertTemp(promotionTemp, "digests")
-	if got, err := os.ReadFile(calls); err != nil || len(got) != 0 {
+	if got, err := stubFiles.ReadFile("docker-calls"); err != nil || len(got) != 0 {
 		t.Fatalf("push touched the shared Docker daemon: %q, %v", got, err)
 	}
 
@@ -718,7 +727,7 @@ if [[ "$MODE" == fail ]]; then exit 42; fi
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("merge command failed: %v\n%s", err, output)
 	}
-	callLog, err := os.ReadFile(calls) //nolint:gosec // reads the Docker call log created under t.TempDir
+	callLog, err := stubFiles.ReadFile("docker-calls")
 	if err != nil {
 		t.Fatalf("read docker call log: %v", err)
 	}
