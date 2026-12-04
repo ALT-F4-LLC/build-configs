@@ -594,9 +594,9 @@ case "$arch" in
 esac
 [[ "$4" == "$IMAGE:abcdef0-$arch" ]]
 if [[ "$MODE" == concurrent ]]; then
-  touch "$STUB_DIR/$arch"
+  touch "$STUB_DIR/reached-$arch"
   # Neither push can finish until both have reached the shared stub.
-  while [[ ! -f "$STUB_DIR/amd64" || ! -f "$STUB_DIR/arm64" ]]; do
+  while [[ ! -f "$STUB_DIR/reached-amd64" || ! -f "$STUB_DIR/reached-arm64" ]]; do
     if (( SECONDS >= 10 )); then
       printf 'timed out waiting for both publishers\n' >&2
       exit 1
