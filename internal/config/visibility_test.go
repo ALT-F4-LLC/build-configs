@@ -105,7 +105,7 @@ func publicVisibilityConfig(template string) Config {
 }
 
 const (
-	visibilitySetupAction = "ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920"
+	visibilitySetupAction = "ALT-F4-LLC/setup-vorpal-action@4a9d06d1bbb23d9ba2ba521f98f84bc8c8961527"
 	visibilityRoleAction  = "aws-actions/configure-aws-credentials@v6"
 	visibilityDemoRole    = "arn:aws:iam::677459762413:role/altf4llc-gha-demo-vorpal"
 )
