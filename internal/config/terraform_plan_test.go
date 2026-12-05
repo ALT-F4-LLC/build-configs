@@ -9,14 +9,16 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	terraformPlanGroup    = "${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}"
-	terraformPlanRun      = "just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
-	terraformApplyInitRun = `TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init`
+	terraformPlanChecksPassed = "needs.check.result == 'success'"
+	terraformPlanGroup        = "${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}"
+	terraformPlanRun          = "just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
+	terraformApplyInitRun     = `TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init`
 )
 
 type terraformPlanJob struct {
@@ -336,8 +338,8 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	if uploadIndex < 0 {
 		t.Fatal("plan job has no tf-plan artifact upload")
 	}
-	if upload.If != "" {
-		t.Errorf("default plan artifact if = %q, want no condition", upload.If)
+	if upload.If != terraformPlanChecksPassed {
+		t.Errorf("default plan artifact if = %q, want %q", upload.If, terraformPlanChecksPassed)
 	}
 	if _, ok := upload.With["retention-days"]; ok {
 		t.Errorf("default plan artifact has retention-days %q, want repository default", upload.With["retention-days"])
@@ -404,8 +406,8 @@ func TestTerraformPlanArtifactConditionAndRetention(t *testing.T) {
 	if upload.Uses == "" {
 		t.Fatal("plan job has no tf-plan artifact upload")
 	}
-	if upload.If != "github.ref == 'refs/heads/main'" {
-		t.Errorf("plan artifact if = %q, want main-only expression", upload.If)
+	if want := terraformPlanChecksPassed + " && (github.ref == 'refs/heads/main')"; upload.If != want {
+		t.Errorf("plan artifact if = %q, want %q", upload.If, want)
 	}
 	if upload.With["retention-days"] != "1" {
 		t.Errorf("plan artifact retention-days = %q, want 1", upload.With["retention-days"])
@@ -480,10 +482,15 @@ func TestTerraformPlanCommentsOnPullRequests(t *testing.T) {
 		t.Errorf("plan job order: plan %d, render %d, comment %d, want plan < render < comment", planRun, render, comment)
 	}
 
-	for _, step := range []terraformPlanStep{renderStep, commentStep} {
-		if step.If != "github.event_name == 'pull_request'" {
-			t.Errorf("step %q if = %q, want it limited to pull requests", step.Name, step.If)
-		}
+	if renderStep.If != "github.event_name == 'pull_request' && "+terraformPlanChecksPassed {
+		t.Errorf("render step must require a pull request and successful checks, got %q", renderStep.If)
+	}
+	if commentStep.If != "github.event_name == 'pull_request' && !cancelled()" {
+		t.Errorf("comment step must also run on failed pull request runs, got %q", commentStep.If)
+	}
+	wantOutcome := "${{ steps." + renderStep.ID + ".outcome == 'success' }}"
+	if renderStep.ID == "" || commentStep.Env["PLAN_SUMMARY_RENDERED"] != wantOutcome {
+		t.Errorf("comment step must use the render outcome, got %q", commentStep.Env["PLAN_SUMMARY_RENDERED"])
 	}
 	if renderStep.Shell != terraformCIVorpalShell {
 		t.Errorf("render step shell = %q, want %q", renderStep.Shell, terraformCIVorpalShell)
@@ -495,7 +502,7 @@ func TestTerraformPlanCommentsOnPullRequests(t *testing.T) {
 		t.Errorf("render step uses awk, which the development environment lacks:\n%s", renderStep.Run)
 	}
 
-	for _, want := range []string{"Terraform Plan Summary", "<!-- terraform-plan-summary -->", "set -o pipefail", "command -v jq"} {
+	for _, want := range []string{"set -o pipefail", "command -v jq"} {
 		if !strings.Contains(renderStep.Run, want) {
 			t.Errorf("render step lacks %q:\n%s", want, renderStep.Run)
 		}
@@ -509,6 +516,41 @@ func TestTerraformPlanCommentsOnPullRequests(t *testing.T) {
 	}
 	if hasEmoji := regexp.MustCompile(`[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]`); hasEmoji.MatchString(renderStep.Run + script) {
 		t.Error("plan comment contains emoji")
+	}
+}
+
+func TestTerraformPlanFailedChecksOnlyAllowComment(t *testing.T) {
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"runsOn":         "ubuntu-latest",
+			"appToken":       true,
+			"privateModules": []string{"private-module"},
+			"plan": map[string]any{
+				"steps": []map[string]string{{"name": "Plan setup", "run": "just prepare"}},
+			},
+			"planArtifact": map[string]any{"if": "${{ always() || github.ref == 'refs/heads/main' }}"},
+		},
+	})
+	for _, step := range jobs["plan"].Steps {
+		switch {
+		case strings.HasPrefix(step.Uses, "actions/github-script@"):
+			if step.If != "github.event_name == 'pull_request' && !cancelled()" {
+				t.Errorf("comment step will not run on a failed check: %q", step.If)
+			}
+		case strings.HasPrefix(step.Uses, "actions/upload-artifact@"):
+			want := terraformPlanChecksPassed + " && (always() || github.ref == 'refs/heads/main')"
+			if step.If != want {
+				t.Errorf("artifact step if = %q, want %q", step.If, want)
+			}
+		case step.ID == "render-plan-summary":
+			if step.If != "github.event_name == 'pull_request' && "+terraformPlanChecksPassed {
+				t.Errorf("render step will not skip on failed checks: %q", step.If)
+			}
+		default:
+			if step.If != terraformPlanChecksPassed {
+				t.Errorf("step %q / %q / %.60q will not skip on failed checks: %q", step.Name, step.Uses, step.Run, step.If)
+			}
+		}
 	}
 }
 
@@ -575,6 +617,113 @@ process.stdout.write(existing ? existing.id : "none");
 			}
 			if string(got) != tc.want {
 				t.Errorf("matched comment = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTerraformPlanCommentRunStatus(t *testing.T) {
+	jobs := terraformPlanRender(t, nil)
+	_, step := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/github-script@")
+	})
+	program := `
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const context = {
+  repo: {owner: 'example', repo: 'infra'},
+  issue: {number: 42},
+  payload: {pull_request: {head: {sha: input.head}}},
+  serverUrl: 'https://github.com',
+  runId: 1000,
+};
+let result = null;
+const github = {
+  paginate: async () => input.existing
+    ? [{id: 43, body: input.existing, user: {type: 'Bot', login: 'github-actions[bot]'}}]
+    : [],
+  rest: {
+    pulls: {get: async () => ({data: {head: {sha: input.liveHead}}})},
+    issues: {
+      listComments: () => {},
+      createComment: async ({issue_number, body}) => { result = {id: issue_number, body}; },
+      updateComment: async ({comment_id, body}) => { result = {id: comment_id, body}; },
+    },
+  },
+};
+await (async () => {
+` + step.With["script"] + `
+})();
+process.stdout.write(JSON.stringify(result));
+`
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	const old = "<!-- terraform-plan-summary -->\n## Terraform Plan Summary\n\nNo changes."
+	const versioned = "<!-- terraform-plan-summary -->\n<!-- terraform-plan-run: "
+	for _, tc := range []struct {
+		name, existing, liveHead, wantStatus, run, attempt string
+		rendered, oversized                                bool
+		wantID                                             int
+	}{
+		{name: "first success", rendered: true, run: "10", attempt: "1", wantStatus: "No changes.", wantID: 42},
+		{name: "failed run replaces plan", existing: old, run: "11", attempt: "1", wantStatus: "**Stale plan.**", wantID: 43},
+		{name: "first run fails", run: "10", attempt: "1", wantStatus: "**No current plan.**", wantID: 42},
+		{name: "rerun recovers stale comment", existing: versioned + "11/1 -->\n**Stale plan.**", rendered: true, run: "11", attempt: "2", wantStatus: "No changes.", wantID: 43},
+		{name: "older run cannot replace later comment", existing: versioned + "11/1 -->\n", run: "10", attempt: "2"},
+		{name: "earlier attempt cannot replace later comment", existing: versioned + "11/2 -->\n", run: "11", attempt: "1"},
+		{name: "obsolete head cannot replace legacy comment", existing: old, liveHead: strings.Repeat("f", 40), run: "11", attempt: "1"},
+		{name: "preserves header when truncating large plan", rendered: true, oversized: true, run: "12", attempt: "1", wantStatus: "plan truncated", wantID: 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			liveHead := tc.liveHead
+			if liveHead == "" {
+				liveHead = head
+			}
+			input, err := json.Marshal(map[string]string{"head": head, "liveHead": liveHead, "existing": tc.existing})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bun", "-e", program) //nolint:gosec // evaluates the rendered comment script with mocked GitHub
+			cmd.Dir = t.TempDir()
+			cmd.Stdin = bytes.NewReader(input)
+			cmd.Env = append(cmd.Environ(), "PLAN_SUMMARY_RENDERED="+strconv.FormatBool(tc.rendered), "GITHUB_RUN_NUMBER="+tc.run, "GITHUB_RUN_ATTEMPT="+tc.attempt)
+			if tc.rendered {
+				summary, plan := "No resource changes.", "No changes."
+				if tc.oversized {
+					summary, plan = strings.Repeat("s", 30000), strings.Repeat("p", 70000)
+				}
+				if err := os.WriteFile(cmd.Dir+"/plan-summary.md", []byte(summary), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(cmd.Dir+"/terraform-plan.txt", []byte(plan), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("evaluate rendered comment: %v\n%s", err, got)
+			}
+			var result struct {
+				ID   int    `json:"id"`
+				Body string `json:"body"`
+			}
+			if err := json.Unmarshal(got, &result); err != nil {
+				t.Fatalf("parse comment result: %v\n%s", err, got)
+			}
+			if result.ID != tc.wantID {
+				t.Fatalf("comment target = %d, want %d", result.ID, tc.wantID)
+			}
+			if tc.wantID == 0 {
+				return
+			}
+			for _, want := range []string{versioned + tc.run + "/" + tc.attempt + " -->", head, "https://github.com/example/infra/actions/runs/1000/attempts/" + tc.attempt, tc.wantStatus} {
+				if !strings.Contains(result.Body, want) {
+					t.Errorf("comment lacks %q", want)
+				}
+			}
+			if !tc.rendered && (strings.Contains(result.Body, "No changes.") || strings.Contains(result.Body, "Full plan output")) {
+				t.Error("failed run includes stale plan output")
+			}
+			if length := utf8.RuneCountInString(result.Body); length > 60000 {
+				t.Errorf("comment body length = %d characters, want at most 60000", length)
 			}
 		})
 	}
