@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
 )
 
@@ -8,9 +10,23 @@ const GoCobraCliName = "go-cobra-cli"
 
 type GoCobraCliConfig struct {
 	Config
+	CI             GoCobraCliCIConfig     `json:"ci,omitempty" yaml:"ci,omitempty"`
 	Lint           GolangCILintConfig     `json:"lint,omitempty" yaml:"lint,omitempty"`
 	PrivateModules string                 `json:"privateModules,omitempty" yaml:"privateModules,omitempty"`
 	Vorpal         GoCobraCliVorpalConfig `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
+}
+
+type GoCobraCliCIConfig struct {
+	CheckCommand         string `json:"checkCommand,omitempty" yaml:"checkCommand,omitempty"`
+	MainPushCheckCommand string `json:"mainPushCheckCommand,omitempty" yaml:"mainPushCheckCommand,omitempty"`
+	TimeoutMinutes       *int   `json:"timeoutMinutes,omitempty" yaml:"timeoutMinutes,omitempty"`
+}
+
+func (c GoCobraCliCIConfig) validate() error {
+	if c.TimeoutMinutes != nil && *c.TimeoutMinutes < 1 {
+		return errors.New("ci.timeoutMinutes must be a positive integer")
+	}
+	return nil
 }
 
 // GoCobraCliVorpalConfig drives the generated Vorpal.toml and cmd/vorpal

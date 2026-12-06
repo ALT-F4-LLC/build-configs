@@ -422,6 +422,28 @@ without a backend and validates the module.
 `go-cobra-cli` scaffolds a Cobra CLI tool with Go that can be used to build out
 internal tooling. This is the template this CLI uses.
 
+By default, the generated `check` job runs `just check` on pull requests and
+pushes to `main`. Use the optional CI settings to run project-specific commands
+inside the Vorpal shell:
+
+```yaml
+parameters:
+  ci:
+    checkCommand: make check-fast
+    mainPushCheckCommand: make check-full
+    timeoutMinutes: 30
+```
+
+- `checkCommand` replaces `just check` on pull requests to any branch and
+  pushes to `main`.
+- `mainPushCheckCommand` adds a step after the primary check on pushes to
+  `main`.
+- `timeoutMinutes` sets the `check` job's timeout as a positive integer in
+  minutes. Omitting it uses the GitHub Actions default.
+
+The fork guard applies to both jobs. To keep a custom Vorpal wrapper or
+program, list `.github/vorpal-shell.sh` or `cmd/vorpal/main.go` in `.bcignore`.
+
 ### `go-lambda`
 
 `go-lambda` scaffolds an lambda setup in Go.
