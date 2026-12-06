@@ -309,7 +309,7 @@ func (c Config) GetTemplater() (Templater, error) {
 		if err := json.Unmarshal(b, &tpl); err != nil {
 			return tpl, err
 		}
-		return tpl, nil
+		return tpl, tpl.CI.validate()
 
 	case "go-lambda":
 		if Debug {

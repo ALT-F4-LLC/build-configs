@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"maps"
@@ -20,14 +21,20 @@ const (
 )
 
 type goCobraCliWorkflow struct {
-	Jobs map[string]goCobraCliWorkflowJob `yaml:"jobs"`
+	On   map[string]goCobraCliWorkflowTrigger `yaml:"on"`
+	Jobs map[string]goCobraCliWorkflowJob     `yaml:"jobs"`
+}
+
+type goCobraCliWorkflowTrigger struct {
+	Branches []string `yaml:"branches"`
 }
 
 type goCobraCliWorkflowJob struct {
-	If          string                   `yaml:"if"`
-	Permissions map[string]string        `yaml:"permissions"`
-	RunsOn      string                   `yaml:"runs-on"`
-	Steps       []goCobraCliWorkflowStep `yaml:"steps"`
+	If             string                   `yaml:"if"`
+	Permissions    map[string]string        `yaml:"permissions"`
+	RunsOn         string                   `yaml:"runs-on"`
+	TimeoutMinutes *int                     `yaml:"timeout-minutes"`
+	Steps          []goCobraCliWorkflowStep `yaml:"steps"`
 }
 
 type goCobraCliWorkflowStep struct {
@@ -104,6 +111,162 @@ func TestGoCobraCliVorpalShellHonorsBcignore(t *testing.T) {
 
 	if _, err := os.Stat(goCobraCliVorpalShellPath); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("%s stat error = %v, want it absent", goCobraCliVorpalShellPath, err)
+	}
+}
+
+func TestGoCobraCliHarnessCIGeneratesIdempotently(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+
+	const manifest = `name: harness
+template: go-cobra-cli
+visibility: private
+parameters:
+  ci:
+    checkCommand: make check-fast
+    mainPushCheckCommand: make check-full
+    timeoutMinutes: 30
+`
+	const programPath = "cmd/vorpal/main.go"
+	const program = "package main\n\nfunc main() {}\n"
+	const shell = `#!/usr/bin/env bash
+set -euo pipefail
+environment_path=$(vorpal build --path harness-shell)
+exec "$environment_path/bin/activate" bash -e "$1"
+`
+	for _, dir := range []string{".github", "cmd/vorpal"} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, content := range map[string]string{
+		"build-configs.yaml":      manifest,
+		".bcignore":               goCobraCliVorpalShellPath + "\n" + programPath + "\n",
+		goCobraCliVorpalShellPath: shell,
+		programPath:               program,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
+			t.Fatalf("write fixture %s: %v", path, err)
+		}
+	}
+
+	generate := func() {
+		t.Helper()
+		cfg, err := New("build-configs.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tpl, err := cfg.GetTemplater()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tpl.Render(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	generate()
+
+	wf := goCobraCliParseWorkflow(t)
+	if !slices.Equal(wf.On["pull_request"].Branches, []string{"main"}) ||
+		!slices.Equal(wf.On["push"].Branches, []string{"main"}) {
+		t.Errorf("workflow triggers = %+v, want PRs targeting main and pushes to main", wf.On)
+	}
+	check := wf.Jobs["check"]
+	if check.TimeoutMinutes == nil || *check.TimeoutMinutes != 30 || wf.Jobs["build"].TimeoutMinutes != nil {
+		t.Error("want a 30-minute timeout on the check job only")
+	}
+	fast := goCobraCliWorkflowStep{Run: "make check-fast", Shell: goCobraCliStepShell}
+	full := goCobraCliWorkflowStep{
+		If:    "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
+		Run:   "make check-full",
+		Shell: goCobraCliStepShell,
+	}
+	fastIndex, fullIndex := slices.Index(check.Steps, fast), slices.Index(check.Steps, full)
+	if fastIndex < 0 || fullIndex <= fastIndex {
+		t.Errorf("check steps = %+v, want fast then main-push-only full in Vorpal", check.Steps)
+	}
+	if slices.ContainsFunc(check.Steps, func(step goCobraCliWorkflowStep) bool { return step.Run == "just check" }) ||
+		!slices.Contains(wf.Jobs["build"].Steps, goCobraCliWorkflowStep{Run: "just package", Shell: goCobraCliStepShell}) {
+		t.Error("want the primary check replaced and the package step preserved")
+	}
+
+	var setup visibilityWorkflow
+	if err := yaml.Unmarshal([]byte(goCobraCliReadFile(t, goCobraCliWorkflowPath)), &setup); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"check", "build"} {
+		job := setup.Jobs[name]
+		if job.RunsOn != PrivateKubernetesRunner || job.If != "${{ "+goCobraCliForkGuard+" }}" {
+			t.Errorf("job %s runner and guard = %q, %q", name, job.RunsOn, job.If)
+		}
+		assertPodIdentityVorpalSetup(t, name, job)
+	}
+
+	first := terraformModuleSnapshot(t, root)
+	generate()
+	if !bytes.Equal(first, terraformModuleSnapshot(t, root)) {
+		t.Error("second generation changed the fixture")
+	}
+	if goCobraCliReadFile(t, goCobraCliVorpalShellPath) != shell || goCobraCliReadFile(t, programPath) != program {
+		t.Error("generation changed a custom Vorpal file listed in .bcignore")
+	}
+	info, err := os.Stat(goCobraCliVorpalShellPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o640 {
+		t.Errorf("custom Vorpal shell mode = %#o, want 0640", info.Mode().Perm())
+	}
+}
+
+func TestGoCobraCliCIOptionsWorkIndependently(t *testing.T) {
+	// A command with YAML punctuation and shell quoting must round-trip intact.
+	const command = `printf '%s\n' '# check: ok'`
+	for _, tc := range []struct {
+		key          string
+		value        any
+		primary      string
+		mainPushOnly string
+		prBranches   []string
+		timeout      int
+	}{
+		{key: "checkCommand", value: command, primary: command, prBranches: []string{"main"}},
+		{key: "mainPushCheckCommand", value: command, primary: "just check", mainPushOnly: command},
+		{key: "timeoutMinutes", value: 42, primary: "just check", timeout: 42},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			goCobraCliRenderTemp(t, map[string]any{"ci": map[string]any{tc.key: tc.value}})
+			wf := goCobraCliParseWorkflow(t)
+			check := wf.Jobs["check"]
+			if !slices.Equal(wf.On["pull_request"].Branches, tc.prBranches) {
+				t.Errorf("pull request branches = %v, want %v", wf.On["pull_request"].Branches, tc.prBranches)
+			}
+			if check.TimeoutMinutes == nil && tc.timeout != 0 || check.TimeoutMinutes != nil && *check.TimeoutMinutes != tc.timeout {
+				t.Errorf("unexpected check timeout for %s, want %d (0 means omitted)", tc.key, tc.timeout)
+			}
+			if !slices.Contains(check.Steps, goCobraCliWorkflowStep{Run: tc.primary, Shell: goCobraCliStepShell}) {
+				t.Errorf("missing primary check %q", tc.primary)
+			}
+			i := slices.IndexFunc(check.Steps, func(step goCobraCliWorkflowStep) bool {
+				return step.If == "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+			})
+			if tc.mainPushOnly == "" && i != -1 || tc.mainPushOnly != "" && (i == -1 || check.Steps[i].Run != tc.mainPushOnly) {
+				t.Errorf("unexpected main-push check for %s, want %q", tc.key, tc.mainPushOnly)
+			}
+		})
+	}
+}
+
+func TestGoCobraCliCIRejectsNonpositiveTimeout(t *testing.T) {
+	for _, timeout := range []int{0, -1} {
+		_, err := (Config{
+			Name:       "demo",
+			Template:   GoCobraCliName,
+			Parameters: map[string]any{"ci": map[string]any{"timeoutMinutes": timeout}},
+		}).GetTemplater()
+		if err == nil || !strings.Contains(err.Error(), "ci.timeoutMinutes") {
+			t.Errorf("timeout %d: got %v, want a ci.timeoutMinutes error", timeout, err)
+		}
 	}
 }
 
