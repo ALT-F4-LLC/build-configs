@@ -145,7 +145,7 @@ exec "$environment_path/bin/activate" bash -e "$1"
 		goCobraCliVorpalShellPath: shell,
 		programPath:               program,
 	} {
-		if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatalf("write fixture %s: %v", path, err)
 		}
 	}
@@ -214,8 +214,8 @@ exec "$environment_path/bin/activate" bash -e "$1"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o640 {
-		t.Errorf("custom Vorpal shell mode = %#o, want 0640", info.Mode().Perm())
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("custom Vorpal shell mode = %#o, want 0600", info.Mode().Perm())
 	}
 }
 
