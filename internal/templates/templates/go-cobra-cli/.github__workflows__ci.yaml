@@ -7,10 +7,6 @@ name: ci
 
 on:
   pull_request:
-{{- if .CI.CheckCommand }}
-    branches:
-      - main
-{{- end }}
   push:
     branches:
       - main

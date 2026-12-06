@@ -27,6 +27,7 @@ type goCobraCliWorkflow struct {
 
 type goCobraCliWorkflowTrigger struct {
 	Branches []string `yaml:"branches"`
+	Types    []string `yaml:"types"`
 }
 
 type goCobraCliWorkflowJob struct {
@@ -167,9 +168,10 @@ exec "$environment_path/bin/activate" bash -e "$1"
 	generate()
 
 	wf := goCobraCliParseWorkflow(t)
-	if !slices.Equal(wf.On["pull_request"].Branches, []string{"main"}) ||
+	pr, ok := wf.On["pull_request"]
+	if !ok || pr.Branches != nil || pr.Types != nil ||
 		!slices.Equal(wf.On["push"].Branches, []string{"main"}) {
-		t.Errorf("workflow triggers = %+v, want PRs targeting main and pushes to main", wf.On)
+		t.Errorf("workflow triggers = %+v, want default PR events for any branch and pushes to main", wf.On)
 	}
 	check := wf.Jobs["check"]
 	if check.TimeoutMinutes == nil || *check.TimeoutMinutes != 30 || wf.Jobs["build"].TimeoutMinutes != nil {
@@ -227,10 +229,9 @@ func TestGoCobraCliCIOptionsWorkIndependently(t *testing.T) {
 		value        any
 		primary      string
 		mainPushOnly string
-		prBranches   []string
 		timeout      int
 	}{
-		{key: "checkCommand", value: command, primary: command, prBranches: []string{"main"}},
+		{key: "checkCommand", value: command, primary: command},
 		{key: "mainPushCheckCommand", value: command, primary: "just check", mainPushOnly: command},
 		{key: "timeoutMinutes", value: 42, primary: "just check", timeout: 42},
 	} {
@@ -238,8 +239,9 @@ func TestGoCobraCliCIOptionsWorkIndependently(t *testing.T) {
 			goCobraCliRenderTemp(t, map[string]any{"ci": map[string]any{tc.key: tc.value}})
 			wf := goCobraCliParseWorkflow(t)
 			check := wf.Jobs["check"]
-			if !slices.Equal(wf.On["pull_request"].Branches, tc.prBranches) {
-				t.Errorf("pull request branches = %v, want %v", wf.On["pull_request"].Branches, tc.prBranches)
+			pr, ok := wf.On["pull_request"]
+			if !ok || pr.Branches != nil || pr.Types != nil {
+				t.Errorf("pull request trigger = %+v (present: %t), want default PR events for any branch", pr, ok)
 			}
 			if check.TimeoutMinutes == nil && tc.timeout != 0 || check.TimeoutMinutes != nil && *check.TimeoutMinutes != tc.timeout {
 				t.Errorf("unexpected check timeout for %s, want %d (0 means omitted)", tc.key, tc.timeout)

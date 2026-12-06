@@ -434,8 +434,8 @@ parameters:
     timeoutMinutes: 30
 ```
 
-- `checkCommand` replaces `just check` and limits pull request triggers to
-  pull requests targeting `main`.
+- `checkCommand` replaces `just check` on pull requests to any branch and
+  pushes to `main`.
 - `mainPushCheckCommand` adds a step after the primary check on pushes to
   `main`.
 - `timeoutMinutes` sets the `check` job's timeout as a positive integer in
