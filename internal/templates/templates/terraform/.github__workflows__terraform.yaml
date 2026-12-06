@@ -52,23 +52,36 @@ jobs:
     concurrency:
       cancel-in-progress: false
       {{- if .GitHub.SerializePlans }}
-      # Comment-only jobs must not displace a pending deployment in tf-lock.
+      group: tf-lock
+      {{- else }}
+      group: ${{"{{"}} github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' {{"}}"}}
       {{- end }}
-      group: ${{"{{"}} {{ if .GitHub.SerializePlans }}{{ $prCheckFailed }}{{ else }}github.event_name == 'pull_request'{{ end }} && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' {{"}}"}}
     {{- if gt $planEnvLength 0 }}
     env:
     {{- range $key, $value := $planEnv }}
       {{ $key }}: {{ if $.GitHub.Plan.HasEnvOverride $key }}{{ $.YAMLQuote $value }}{{ else }}{{ $value }}{{ end }}
     {{- end }}
     {{- end }}
+    {{- if .GitHub.SerializePlans }}
+    if: ${{"{{"}} !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && {{ $checksPassed }} {{"}}"}}
+    {{- else }}
     # A same-repository PR can still report a stale plan after failed checks.
     if: ${{"{{"}} !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ({{ $checksPassed }} || ({{ $prCheckFailed }})) {{"}}"}}
+    {{- end }}
     needs:
     - check
+    {{- if .GitHub.SerializePlans }}
+    outputs:
+      summary-artifact-id: ${{"{{"}} steps.upload-comment-summary.outputs.artifact-id {{"}}"}}
+      summary-rendered: ${{"{{"}} steps.render-plan-summary.outcome == 'success' {{"}}"}}
+      summary-attempt: ${{"{{"}} github.run_attempt {{"}}"}}
+    {{- end }}
     permissions:
       contents: read
       id-token: write
+      {{- if not .GitHub.SerializePlans }}
       pull-requests: write
+      {{- end }}
     runs-on: {{ .RunnerForJob "plan" }}
     steps:
 {{- if .NeedsVorpalSetupForJob "plan" }}
@@ -173,11 +186,57 @@ jobs:
         cat terraform-plan.txt
         echo "::endgroup::"
       shell: bash .github/vorpal-shell.sh {0}
+    {{- if .GitHub.SerializePlans }}
+    {{- template "terraform-plan-artifact" . }}
+    - if: ${{"{{"}} !cancelled() && steps.render-plan-summary.outcome == 'success' {{"}}"}}
+      id: upload-comment-summary
+      name: Upload rendered PR plan
+      uses: actions/upload-artifact@v7
+      with:
+        name: terraform-plan-comment-${{"{{"}} github.run_attempt {{"}}"}}
+        path: |
+          plan-summary.md
+          terraform-plan.txt
+        if-no-files-found: error
+        retention-days: 1
+
+  plan-comment:
+    # Serialize all sticky comment writes for this PR independently of tf-lock.
+    concurrency:
+      group: ${{"{{"}} format('tf-plan-comment-{0}', github.event.pull_request.number) {{"}}"}}
+      cancel-in-progress: false
+      queue: max
+    if: >-
+      ${{"{{"}} !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (needs.check.result == 'failure' || needs.plan.result == 'success' || needs.plan.result == 'failure') {{"}}"}}
+    needs:
+    - check
+    - plan
+    permissions:
+      pull-requests: write
+    runs-on: {{ .RunnerForJob "plan" }}
+    steps:
+    - if: needs.plan.outputs.summary-artifact-id != ''
+      id: download-comment-summary
+      name: Download rendered PR plan
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{"{{"}} needs.plan.outputs.summary-artifact-id {{"}}"}}
+        path: ${{"{{"}} runner.temp {{"}}"}}/terraform-plan-comment
+    {{- end }}
     - if: github.event_name == 'pull_request' && !cancelled()
       name: Comment plan on pull request
       uses: actions/github-script@v9
       env:
+        {{- if .GitHub.SerializePlans }}
+        PLAN_SUMMARY_RENDERED: ${{"{{"}} steps.download-comment-summary.outcome == 'success' {{"}}"}}
+        PLAN_SUMMARY_UNAVAILABLE: ${{"{{"}} needs.plan.outputs.summary-rendered == 'true' && steps.download-comment-summary.outcome != 'success' {{"}}"}}
+        PLAN_SUMMARY_ATTEMPT: ${{"{{"}} needs.plan.outputs.summary-attempt {{"}}"}}
+        PLAN_SUMMARY_DIR: ${{"{{"}} steps.download-comment-summary.outputs.download-path {{"}}"}}
+        {{- else }}
         PLAN_SUMMARY_RENDERED: ${{"{{"}} steps.render-plan-summary.outcome == 'success' {{"}}"}}
+        {{- end }}
       with:
         script: |
           const { owner, repo } = context.repo;
@@ -185,8 +244,17 @@ jobs:
           const headSHA = context.payload.pull_request.head.sha;
           const runNumber = Number(process.env.GITHUB_RUN_NUMBER);
           const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+          {{- if .GitHub.SerializePlans }}
+          // A publisher-only retry can reuse the plan from a previous attempt.
+          const resultAttempt = process.env.PLAN_SUMMARY_RENDERED === 'true'
+            ? Number(process.env.PLAN_SUMMARY_ATTEMPT)
+            : runAttempt;
+          const runURL = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}/attempts/${resultAttempt}`;
+          const runLink = `[Workflow run #${runNumber} (attempt ${resultAttempt})](${runURL})`;
+          {{- else }}
           const runURL = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}/attempts/${runAttempt}`;
           const runLink = `[Workflow run #${runNumber} (attempt ${runAttempt})](${runURL})`;
+          {{- end }}
           const comments = await github.paginate(github.rest.issues.listComments, {
             owner,
             repo,
@@ -207,9 +275,16 @@ jobs:
             return;
           }
           const header = `<!-- terraform-plan-summary -->\n<!-- terraform-plan-run: ${runNumber}/${runAttempt} -->\n## Terraform Plan Summary\n\nPR head: \`${headSHA}\` · ${runLink}\n\n`;
+          {{- if .GitHub.SerializePlans }}
+          const failure = process.env.PLAN_SUMMARY_UNAVAILABLE === 'true'
+            ? 'The rendered plan could not be retrieved.'
+            : 'This run failed before rendering a plan.';
+          let body = header + (existing ? '**Stale plan.** ' : '**No current plan.** ') + failure;
+          {{- else }}
           let body = header + (existing
             ? '**Stale plan.** This run failed before rendering a plan.'
             : '**No current plan.** This run failed before rendering a plan.');
+          {{- end }}
           // A failed run can leave partial files, or files from a previous runner job.
           if (process.env.PLAN_SUMMARY_RENDERED === 'true') {
             const fs = require('fs');
@@ -218,11 +293,21 @@ jobs:
             const fence = '`'.repeat(3);
             // A summary of thousands of resources must leave room for the plan.
             const summaryLimit = 20000;
+            {{- if .GitHub.SerializePlans }}
+            const { join } = require('node:path');
+            const readPlanFile = (name) => fs.readFileSync(join(process.env.PLAN_SUMMARY_DIR, name), 'utf8');
+            let summary = readPlanFile('plan-summary.md');
+            {{- else }}
             let summary = fs.readFileSync('plan-summary.md', 'utf8');
+            {{- end }}
             if (summary.length > summaryLimit) {
               summary = summary.slice(0, summaryLimit) + '\n\n... summary truncated; see the full plan below or in the workflow logs.\n';
             }
+            {{- if .GitHub.SerializePlans }}
+            let plan = readPlanFile('terraform-plan.txt');
+            {{- else }}
             let plan = fs.readFileSync('terraform-plan.txt', 'utf8');
+            {{- end }}
             const wrap = (text) =>
               `${header}${summary}\n<details>\n<summary>Full plan output</summary>\n\n${fence}hcl\n${text}\n${fence}\n</details>`;
             body = wrap(plan);
@@ -241,21 +326,9 @@ jobs:
           } else {
             await github.rest.issues.createComment({ owner, repo, issue_number, body });
           }
-    - uses: actions/upload-artifact@v7
-{{- if .GitHub.PlanArtifact.If }}
-      if: {{ .YAMLQuote (.GitHub.PlanArtifact.AfterChecks $checksPassed) }}
-{{- else }}
-      if: {{ $checksPassed }}
-{{- end }}
-      with:
-        name: tf-plan
-        path: |
-          terraform.tfplan
-          .terraform.lock.hcl
-        {{- if .GitHub.PlanArtifact.HasRetentionDays }}
-        retention-days: {{ .GitHub.PlanArtifact.RetentionDaysValue }}
-        {{- end }}
-        include-hidden-files: true
+    {{- if not .GitHub.SerializePlans }}
+    {{- template "terraform-plan-artifact" . }}
+    {{- end }}
 
   apply:
     concurrency:
@@ -337,3 +410,21 @@ jobs:
         GITHUB_TOKEN: ${{"{{"}} steps.generate-token.outputs.token {{"}}"}}
       {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
+{{- define "terraform-plan-artifact" }}
+{{- $checksPassed := "needs.check.result == 'success'" }}
+    - uses: actions/upload-artifact@v7
+{{- if .GitHub.PlanArtifact.If }}
+      if: {{ .YAMLQuote (.GitHub.PlanArtifact.AfterChecks $checksPassed) }}
+{{- else }}
+      if: {{ $checksPassed }}
+{{- end }}
+      with:
+        name: tf-plan
+        path: |
+          terraform.tfplan
+          .terraform.lock.hcl
+        {{- if .GitHub.PlanArtifact.HasRetentionDays }}
+        retention-days: {{ .GitHub.PlanArtifact.RetentionDaysValue }}
+        {{- end }}
+        include-hidden-files: true
+{{- end }}
