@@ -82,13 +82,17 @@ func TestTerraformConcurrencyIsolatesPullRequestPlans(t *testing.T) {
 	}
 }
 
-func TestTerraformSerializePlansUsesSharedStateLock(t *testing.T) {
+func TestTerraformSerializePlansKeepsFailedChecksOutOfStateLock(t *testing.T) {
 	jobs := terraformPlanRender(t, map[string]any{
 		"github": map[string]any{"serializePlans": true},
 	})
 
-	if got := jobs["plan"].Concurrency.Group; got != "tf-lock" {
-		t.Errorf("plan concurrency group = %q, want tf-lock", got)
+	want := "${{ github.event_name == 'pull_request' && needs.check.result == 'failure' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}"
+	if got := jobs["plan"].Concurrency.Group; got != want {
+		t.Errorf("plan concurrency group =\n  %q\nwant\n  %q", got, want)
+	}
+	if got := jobs["apply"].Concurrency.Group; got != "tf-lock" {
+		t.Errorf("apply concurrency group = %q, want tf-lock", got)
 	}
 	_, plan := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
 		return strings.HasPrefix(s.Run, "just plan")

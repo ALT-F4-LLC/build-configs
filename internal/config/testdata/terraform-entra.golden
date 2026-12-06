@@ -97,7 +97,8 @@ jobs:
   plan:
     concurrency:
       cancel-in-progress: false
-      group: tf-lock
+      # Comment-only jobs must not displace a pending deployment in tf-lock.
+      group: ${{ github.event_name == 'pull_request' && needs.check.result == 'failure' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}
     env:
       ARM_CLIENT_ID: "${{ vars.ENTRA_PLAN_CLIENT_ID }}"
       ARM_TENANT_ID: ${{ vars.ENTRA_TENANT_ID }}
