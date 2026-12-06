@@ -165,13 +165,21 @@ func runnerUsesPodIdentity(runner string) bool {
 	return runner == PrivateKubernetesRunner || runner == PrivateKubernetesARM64Runner
 }
 
-func vorpalSetupStep(indent int, roleARN string, podIdentity bool) string {
+func vorpalSetupStep(indent int, roleARN string, podIdentity bool, conditions ...string) string {
 	pad := strings.Repeat(" ", indent)
 	var b strings.Builder
-	if !podIdentity {
-		fmt.Fprintf(&b, "%s- uses: %s\n%s  with:\n%s    audience: sts.amazonaws.com\n%s    aws-region: %s\n%s    role-to-assume: %s\n", pad, configureAWSAction, pad, pad, pad, hostedVorpalRegion, pad, roleARN)
+	writeStep := func(key, value string) {
+		fmt.Fprintf(&b, "%s- %s: %s\n", pad, key, value)
+		if len(conditions) > 0 {
+			fmt.Fprintf(&b, "%s  if: %s\n", pad, conditions[0])
+		}
 	}
-	fmt.Fprintf(&b, "%s- name: Install GitHub CLI\n%s  env:\n%s    GH_CLI_VERSION: %s\n%s    GH_CLI_SHA256_X64: %s\n%s    GH_CLI_SHA256_ARM64: %s\n%s  run: |\n", pad, pad, pad, githubCLIVersion, pad, githubCLISHA256X64, pad, githubCLISHA256ARM64, pad)
+	if !podIdentity {
+		writeStep("uses", configureAWSAction)
+		fmt.Fprintf(&b, "%s  with:\n%s    audience: sts.amazonaws.com\n%s    aws-region: %s\n%s    role-to-assume: %s\n", pad, pad, pad, hostedVorpalRegion, pad, roleARN)
+	}
+	writeStep("name", "Install GitHub CLI")
+	fmt.Fprintf(&b, "%s  env:\n%s    GH_CLI_VERSION: %s\n%s    GH_CLI_SHA256_X64: %s\n%s    GH_CLI_SHA256_ARM64: %s\n%s  run: |\n", pad, pad, githubCLIVersion, pad, githubCLISHA256X64, pad, githubCLISHA256ARM64, pad)
 	for _, line := range []string{
 		"case \"$RUNNER_ARCH\" in",
 		"  X64) arch=amd64; expected_sha256=\"$GH_CLI_SHA256_X64\" ;;",
@@ -190,7 +198,7 @@ func vorpalSetupStep(indent int, roleARN string, podIdentity bool) string {
 	} {
 		fmt.Fprintf(&b, "%s    %s\n", pad, line)
 	}
-	fmt.Fprintf(&b, "%s- uses: %s\n", pad, setupVorpalAction)
+	writeStep("uses", setupVorpalAction)
 	if podIdentity {
 		fmt.Fprintf(&b, "%s  env:\n%s    AWS_REGION: %s\n", pad, pad, hostedVorpalRegion)
 	}

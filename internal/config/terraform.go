@@ -50,6 +50,16 @@ func (c GitHubPlanArtifactConfig) RetentionDaysValue() int {
 	return *c.RetentionDays
 }
 
+// AfterChecks prevents a custom status condition from enabling artifact upload
+// when the plan job runs solely to report failed checks.
+func (c GitHubPlanArtifactConfig) AfterChecks(checksPassed string) string {
+	condition := strings.TrimSpace(c.If)
+	if strings.HasPrefix(condition, "${{") && strings.HasSuffix(condition, "}}") {
+		condition = strings.TrimSpace(condition[3 : len(condition)-2])
+	}
+	return checksPassed + " && (" + condition + ")"
+}
+
 func (c GitHubPlanArtifactConfig) Validate() error {
 	if c.RetentionDays != nil && (*c.RetentionDays < 1 || *c.RetentionDays > 90) {
 		return fmt.Errorf("github.planArtifact.retentionDays must be between 1 and 90; omit it to use repository retention settings")
@@ -226,9 +236,9 @@ func (c TerraformConfig) NeedsVorpalOIDCForJob(job string) bool {
 	return runner != PrivateRunner && !runnerUsesPodIdentity(runner)
 }
 
-func (c TerraformConfig) VorpalSetupStepForJob(job string, indent int) string {
+func (c TerraformConfig) VorpalSetupStepForJob(job string, indent int, conditions ...string) string {
 	runner := c.RunnerForJob(job)
-	return vorpalSetupStep(indent, c.VorpalRoleARN(), runnerUsesPodIdentity(runner))
+	return vorpalSetupStep(indent, c.VorpalRoleARN(), runnerUsesPodIdentity(runner), conditions...)
 }
 
 func NewTerraformConfigRole(name string) TerraformConfigRole {

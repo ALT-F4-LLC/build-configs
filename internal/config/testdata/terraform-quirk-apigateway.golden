@@ -128,7 +128,8 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}
     env:
       TF_VAR_PLATFORM_DIRECTORY_TOKEN: ${{ secrets.TF_VAR_PLATFORM_DIRECTORY_TOKEN }}
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # A same-repository PR can still report a stale plan after failed checks.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.check.result == 'success' || (github.event_name == 'pull_request' && needs.check.result == 'failure')) }}
     needs:
     - check
     permissions:
@@ -138,6 +139,7 @@ jobs:
     runs-on: altf4llc-k8s
     steps:
     - name: Install GitHub CLI
+      if: needs.check.result == 'success'
       env:
         GH_CLI_VERSION: 2.106.0
         GH_CLI_SHA256_X64: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
@@ -158,6 +160,7 @@ jobs:
         install -m 0755 "$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh" "$RUNNER_TEMP/gh-bin/gh"
         echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
     - uses: ALT-F4-LLC/setup-vorpal-action@4a9d06d1bbb23d9ba2ba521f98f84bc8c8961527
+      if: needs.check.result == 'success'
       env:
         AWS_REGION: us-west-2
       with:
@@ -166,34 +169,37 @@ jobs:
         version: 0.6.0
 
     - uses: aws-actions/configure-aws-credentials@v6
+      if: needs.check.result == 'success'
       with:
         audience: sts.amazonaws.com
         aws-region: us-west-2
         role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-terraform-quirk-apigateway-plan
     - uses: actions/checkout@v7
+      if: needs.check.result == 'success'
       with:
         persist-credentials: false
     - run: aws sts get-caller-identity
+      if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
     - run: just init
+      if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
     - run: just validate
+      if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
     # Pull request plans skip the state lock, so they never queue behind
     # another plan or an apply. Pushes and manual runs keep it.
     - run: just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}
+      if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
-    - if: github.event_name == 'pull_request'
+    - if: github.event_name == 'pull_request' && needs.check.result == 'success'
+      id: render-plan-summary
       name: Render plan summary
       run: |
         set -o pipefail
         command -v jq >/dev/null || { echo '::error::jq is not in the Vorpal shell; the plan summary needs it'; exit 1; }
         terraform show -no-color terraform.tfplan > terraform-plan.txt
-        {
-          echo '<!-- terraform-plan-summary -->'
-          echo '## Terraform Plan Summary'
-          echo
-          terraform show -json terraform.tfplan | jq -r '
+        terraform show -json terraform.tfplan | jq -r '
             def action:
               (.change.actions) as $a
               | if ($a | index("delete")) and ($a | index("create")) then "Replace"
@@ -214,38 +220,25 @@ jobs:
                 "",
                 (["Create", "Update", "Replace", "Destroy", "Move"][] as $kind
                   | "- \($kind): \([$changes[] | select(.action == $kind)] | length)")
-              end'
-        } > plan-summary.md
+              end' > plan-summary.md
         echo "::group::Terraform plan"
         cat terraform-plan.txt
         echo "::endgroup::"
       shell: bash .github/vorpal-shell.sh {0}
-    - if: github.event_name == 'pull_request'
+    - if: github.event_name == 'pull_request' && !cancelled()
       name: Comment plan on pull request
       uses: actions/github-script@v9
+      env:
+        PLAN_SUMMARY_RENDERED: ${{ steps.render-plan-summary.outcome == 'success' }}
       with:
         script: |
-          const fs = require('fs');
-          // GitHub rejects comment bodies over 65536 characters.
-          const limit = 60000;
-          const fence = '`'.repeat(3);
-          // A summary of thousands of resources must leave room for the plan.
-          const summaryLimit = 20000;
-          let summary = fs.readFileSync('plan-summary.md', 'utf8');
-          if (summary.length > summaryLimit) {
-            summary = summary.slice(0, summaryLimit) + '\n\n... summary truncated; see the full plan below or in the workflow logs.\n';
-          }
-          let plan = fs.readFileSync('terraform-plan.txt', 'utf8');
-          const wrap = (text) =>
-            `${summary}\n<details>\n<summary>Full plan output</summary>\n\n${fence}hcl\n${text}\n${fence}\n</details>`;
-          let body = wrap(plan);
-          if (body.length > limit) {
-            const note = '\n... plan truncated; the full plan is in the workflow logs.';
-            plan = plan.slice(0, Math.max(0, limit - (wrap(note).length))) + note;
-            body = wrap(plan);
-          }
           const { owner, repo } = context.repo;
           const issue_number = context.issue.number;
+          const headSHA = context.payload.pull_request.head.sha;
+          const runNumber = Number(process.env.GITHUB_RUN_NUMBER);
+          const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+          const runURL = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}/attempts/${runAttempt}`;
+          const runLink = `[Workflow run #${runNumber} (attempt ${runAttempt})](${runURL})`;
           const comments = await github.paginate(github.rest.issues.listComments, {
             owner,
             repo,
@@ -259,12 +252,49 @@ jobs:
               comment.user.login === 'github-actions[bot]' &&
               comment.body.startsWith('## \u{1F4CB} Terraform Plan Summary'));
           const existing = findExistingPlanComment(comments);
+          // Only read run metadata from the header, outside the plan output.
+          const previous = existing?.body.match(/^<!-- terraform-plan-summary -->\n<!-- terraform-plan-run: (\d+)\/(\d+) -->\n/);
+          if (previous && (Number(previous[1]) > runNumber ||
+              (Number(previous[1]) === runNumber && Number(previous[2]) > runAttempt))) {
+            return;
+          }
+          const header = `<!-- terraform-plan-summary -->\n<!-- terraform-plan-run: ${runNumber}/${runAttempt} -->\n## Terraform Plan Summary\n\nPR head: \`${headSHA}\` · ${runLink}\n\n`;
+          let body = header + (existing
+            ? '**Stale plan.** This run failed before rendering a plan.'
+            : '**No current plan.** This run failed before rendering a plan.');
+          // A failed run can leave partial files, or files from a previous runner job.
+          if (process.env.PLAN_SUMMARY_RENDERED === 'true') {
+            const fs = require('fs');
+            // GitHub rejects comment bodies over 65536 characters.
+            const limit = 60000;
+            const fence = '`'.repeat(3);
+            // A summary of thousands of resources must leave room for the plan.
+            const summaryLimit = 20000;
+            let summary = fs.readFileSync('plan-summary.md', 'utf8');
+            if (summary.length > summaryLimit) {
+              summary = summary.slice(0, summaryLimit) + '\n\n... summary truncated; see the full plan below or in the workflow logs.\n';
+            }
+            let plan = fs.readFileSync('terraform-plan.txt', 'utf8');
+            const wrap = (text) =>
+              `${header}${summary}\n<details>\n<summary>Full plan output</summary>\n\n${fence}hcl\n${text}\n${fence}\n</details>`;
+            body = wrap(plan);
+            if (body.length > limit) {
+              const note = '\n... plan truncated; the full plan is in the workflow logs.';
+              plan = plan.slice(0, Math.max(0, limit - (wrap(note).length))) + note;
+              body = wrap(plan);
+            }
+          }
+          const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+          if (pull.head.sha !== headSHA) {
+            return;
+          }
           if (existing) {
             await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
           } else {
             await github.rest.issues.createComment({ owner, repo, issue_number, body });
           }
     - uses: actions/upload-artifact@v7
+      if: needs.check.result == 'success'
       with:
         name: tf-plan
         path: |

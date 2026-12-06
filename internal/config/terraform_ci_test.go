@@ -171,7 +171,7 @@ func TestTerraformWorkflowJobConditionsCarryForkGuard(t *testing.T) {
 
 	want := map[string]string{
 		"check": "${{ " + terraformCIForkGuard + " }}",
-		"plan":  "${{ " + terraformCIForkGuard + " }}",
+		"plan":  "${{ !cancelled() && (" + terraformCIForkGuard + ") && (" + terraformPlanChecksPassed + " || (github.event_name == 'pull_request' && needs.check.result == 'failure')) }}",
 		"apply": "${{ (" + terraformCIForkGuard + ") && (github.ref == 'refs/heads/main') }}",
 	}
 	for name, cond := range want {
