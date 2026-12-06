@@ -194,6 +194,7 @@ jobs:
           plan-summary.md
           terraform-plan.txt
         if-no-files-found: error
+        retention-days: 1
 
   plan-comment:
     # Serialize all sticky comment writes for this PR independently of tf-lock.
