@@ -3,9 +3,12 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,9 +26,15 @@ const (
 
 type terraformPlanJob struct {
 	Env         map[string]string `yaml:"env"`
+	If          string            `yaml:"if"`
+	Needs       yaml.Node         `yaml:"needs"`
+	Outputs     map[string]string `yaml:"outputs"`
+	Permissions map[string]string `yaml:"permissions"`
+	RunsOn      string            `yaml:"runs-on"`
 	Concurrency struct {
 		Group            string `yaml:"group"`
 		CancelInProgress bool   `yaml:"cancel-in-progress"`
+		Queue            string `yaml:"queue"`
 	} `yaml:"concurrency"`
 	Steps []terraformPlanStep `yaml:"steps"`
 }
@@ -84,21 +93,105 @@ func TestTerraformConcurrencyIsolatesPullRequestPlans(t *testing.T) {
 
 func TestTerraformSerializePlansKeepsFailedChecksOutOfStateLock(t *testing.T) {
 	jobs := terraformPlanRender(t, map[string]any{
-		"github": map[string]any{"serializePlans": true},
+		"github": map[string]any{
+			"serializePlans": true,
+			"jobs":           map[string]any{"plan": map[string]any{"runsOn": "custom-plan-runner"}},
+			"planArtifact":   map[string]any{"if": "${{ github.ref == 'refs/heads/main' }}"},
+		},
 	})
 
-	want := "${{ github.event_name == 'pull_request' && needs.check.result == 'failure' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}"
-	if got := jobs["plan"].Concurrency.Group; got != want {
-		t.Errorf("plan concurrency group =\n  %q\nwant\n  %q", got, want)
+	planJob := jobs["plan"]
+	if planJob.Concurrency.Group != "tf-lock" || planJob.Concurrency.CancelInProgress || planJob.Concurrency.Queue != "" {
+		t.Errorf("plan must keep the existing tf-lock behavior: %+v", planJob.Concurrency)
 	}
-	if got := jobs["apply"].Concurrency.Group; got != "tf-lock" {
-		t.Errorf("apply concurrency group = %q, want tf-lock", got)
+	if want := "${{ !cancelled() && (" + terraformCIForkGuard + ") && " + terraformPlanChecksPassed + " }}"; planJob.If != want {
+		t.Errorf("serialized plan must only run after passing checks: got %q, want %q", planJob.If, want)
 	}
-	_, plan := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+	apply := jobs["apply"]
+	if apply.Concurrency.Group != "tf-lock" || apply.Concurrency.CancelInProgress || apply.Concurrency.Queue != "" {
+		t.Errorf("apply must keep the existing tf-lock behavior: %+v", apply.Concurrency)
+	}
+	_, plan := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
 		return strings.HasPrefix(s.Run, "just plan")
 	})
 	if got := plan.Run; got != "just plan" {
 		t.Errorf("plan step run = %q, want just plan without disabling the state lock", got)
+	}
+	planArtifact, deploy := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
+		return s.With["name"] == "tf-plan"
+	})
+	if want := terraformPlanChecksPassed + " && (github.ref == 'refs/heads/main')"; deploy.If != want {
+		t.Errorf("deployment artifact condition = %q, want %q", deploy.If, want)
+	}
+	summaryArtifact, upload := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
+		return s.ID == "upload-comment-summary"
+	})
+	if planArtifact < 0 || summaryArtifact <= planArtifact ||
+		upload.With["path"] != "plan-summary.md\nterraform-plan.txt\n" ||
+		upload.If != "${{ !cancelled() && steps.render-plan-summary.outcome == 'success' }}" {
+		t.Errorf("comment handoff must follow the deployment artifact and carry only successfully rendered text: %+v", upload)
+	}
+	if i, _ := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/github-script@")
+	}); i >= 0 {
+		t.Error("serialized plan still writes comments under tf-lock")
+	}
+}
+
+func TestTerraformSerializedPlanCommentPublisher(t *testing.T) {
+	jobs := terraformPlanRender(t, map[string]any{
+		"github": map[string]any{
+			"serializePlans": true,
+			"jobs":           map[string]any{"plan": map[string]any{"runsOn": "custom-plan-runner"}},
+		},
+	})
+	plan, comment := jobs["plan"], jobs["plan-comment"]
+	const commentGroup = "${{ format('tf-plan-comment-{0}', github.event.pull_request.number) }}"
+	if comment.Concurrency.Group != commentGroup || comment.Concurrency.CancelInProgress || comment.Concurrency.Queue != "max" {
+		t.Errorf("comment job must queue all writers for one PR: %+v", comment.Concurrency)
+	}
+	wantIf := "${{ !cancelled() && github.event_name == 'pull_request' && " +
+		"github.event.pull_request.head.repo.full_name == github.repository && " +
+		"(needs.check.result == 'failure' || needs.plan.result == 'success' || needs.plan.result == 'failure') }}"
+	var needs []string
+	if err := comment.Needs.Decode(&needs); err != nil {
+		t.Fatalf("decode comment job dependencies: %v", err)
+	}
+	if comment.If != wantIf || !slices.Equal(needs, []string{"check", "plan"}) {
+		t.Errorf("comment job must handle same-repo PR plans and failed checks: if=%q needs=%v", comment.If, needs)
+	}
+	if comment.RunsOn != "custom-plan-runner" || !maps.Equal(comment.Permissions, map[string]string{"pull-requests": "write"}) {
+		t.Errorf("comment job must inherit the plan runner and only have PR-write permission: runner=%q permissions=%v", comment.RunsOn, comment.Permissions)
+	}
+	if !maps.Equal(plan.Permissions, map[string]string{"contents": "read", "id-token": "write"}) {
+		t.Errorf("plan permissions = %v, want only the existing checkout and role-assumption permissions", plan.Permissions)
+	}
+	if !maps.Equal(plan.Outputs, map[string]string{
+		"summary-artifact-id": "${{ steps.upload-comment-summary.outputs.artifact-id }}",
+		"summary-rendered":    "${{ steps.render-plan-summary.outcome == 'success' }}",
+		"summary-attempt":     "${{ github.run_attempt }}",
+	}) {
+		t.Errorf("plan outputs do not identify the rendered result: %v", plan.Outputs)
+	}
+	if len(comment.Steps) != 2 {
+		t.Fatalf("comment job steps = %d, want only download and publish", len(comment.Steps))
+	}
+	download, publish := comment.Steps[0], comment.Steps[1]
+	if !strings.HasPrefix(download.Uses, "actions/download-artifact@") ||
+		download.If != "needs.plan.outputs.summary-artifact-id != ''" ||
+		download.With["artifact-ids"] != "${{ needs.plan.outputs.summary-artifact-id }}" ||
+		download.With["github-token"] != "" || download.With["run-id"] != "" {
+		t.Errorf("plan comment must download the exact same-run artifact with the runtime token: %+v", download)
+	}
+	if !strings.HasPrefix(publish.Uses, "actions/github-script@") ||
+		publish.If != "github.event_name == 'pull_request' && !cancelled()" ||
+		!maps.Equal(publish.Env, map[string]string{
+			"PLAN_SUMMARY_RENDERED":    "${{ steps.download-comment-summary.outcome == 'success' }}",
+			"PLAN_SUMMARY_UNAVAILABLE": "${{ needs.plan.outputs.summary-rendered == 'true' && steps.download-comment-summary.outcome != 'success' }}",
+			"PLAN_SUMMARY_ATTEMPT":     "${{ needs.plan.outputs.summary-attempt }}",
+			"PLAN_SUMMARY_DIR":         "${{ steps.download-comment-summary.outputs.download-path }}",
+		}) {
+		t.Errorf("publisher must handle download failures and retain the producing attempt: if=%q env=%v", publish.If, publish.Env)
 	}
 }
 
@@ -627,8 +720,18 @@ process.stdout.write(existing ? existing.id : "none");
 }
 
 func TestTerraformPlanCommentRunStatus(t *testing.T) {
-	jobs := terraformPlanRender(t, nil)
-	_, step := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+	t.Run("inline", func(t *testing.T) { testTerraformPlanCommentRunStatus(t, false) })
+	t.Run("serialized", func(t *testing.T) { testTerraformPlanCommentRunStatus(t, true) })
+}
+
+func testTerraformPlanCommentRunStatus(t *testing.T, serialized bool) {
+	t.Helper()
+	jobs := terraformPlanRender(t, map[string]any{"github": map[string]any{"serializePlans": serialized}})
+	commentJob := "plan"
+	if serialized {
+		commentJob = "plan-comment"
+	}
+	_, step := terraformPlanFindStep(jobs[commentJob], func(s terraformPlanStep) bool {
 		return strings.HasPrefix(s.Uses, "actions/github-script@")
 	})
 	program := `
@@ -662,11 +765,13 @@ process.stdout.write(JSON.stringify(result));
 	const head = "0123456789abcdef0123456789abcdef01234567"
 	const old = "<!-- terraform-plan-summary -->\n## Terraform Plan Summary\n\nNo changes."
 	const versioned = "<!-- terraform-plan-summary -->\n<!-- terraform-plan-run: "
-	for _, tc := range []struct {
+	type statusCase struct {
 		name, existing, liveHead, wantStatus, run, attempt string
-		rendered, oversized                                bool
+		summaryAttempt                                     string
+		rendered, oversized, artifactUnavailable           bool
 		wantID                                             int
-	}{
+	}
+	cases := []statusCase{
 		{name: "first success", rendered: true, run: "10", attempt: "1", wantStatus: "No changes.", wantID: 42},
 		{name: "failed run replaces plan", existing: old, run: "11", attempt: "1", wantStatus: "**Stale plan.**", wantID: 43},
 		{name: "first run fails", run: "10", attempt: "1", wantStatus: "**No current plan.**", wantID: 42},
@@ -675,7 +780,14 @@ process.stdout.write(JSON.stringify(result));
 		{name: "earlier attempt cannot replace later comment", existing: versioned + "11/2 -->\n", run: "11", attempt: "1"},
 		{name: "obsolete head cannot replace legacy comment", existing: old, liveHead: strings.Repeat("f", 40), run: "11", attempt: "1"},
 		{name: "preserves header when truncating large plan", rendered: true, oversized: true, run: "12", attempt: "1", wantStatus: "plan truncated", wantID: 42},
-	} {
+	}
+	if serialized {
+		cases = append(cases,
+			statusCase{name: "publisher-only retry links the original plan attempt", existing: old, rendered: true, run: "11", attempt: "2", summaryAttempt: "1", wantStatus: "No changes.", wantID: 43},
+			statusCase{name: "missing artifact replaces the stale rendered plan", existing: old, artifactUnavailable: true, run: "11", attempt: "2", wantStatus: "The rendered plan could not be retrieved.", wantID: 43},
+		)
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			liveHead := tc.liveHead
 			if liveHead == "" {
@@ -689,15 +801,27 @@ process.stdout.write(JSON.stringify(result));
 			cmd.Dir = t.TempDir()
 			cmd.Stdin = bytes.NewReader(input)
 			cmd.Env = append(cmd.Environ(), "PLAN_SUMMARY_RENDERED="+strconv.FormatBool(tc.rendered), "GITHUB_RUN_NUMBER="+tc.run, "GITHUB_RUN_ATTEMPT="+tc.attempt)
+			resultAttempt, summaryDir := tc.attempt, cmd.Dir
+			if serialized {
+				summaryDir = filepath.Join(cmd.Dir, "download")
+				if err := os.Mkdir(summaryDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if tc.summaryAttempt != "" {
+					resultAttempt = tc.summaryAttempt
+				}
+				cmd.Env = append(cmd.Env, "PLAN_SUMMARY_ATTEMPT="+resultAttempt, "PLAN_SUMMARY_DIR="+summaryDir,
+					"PLAN_SUMMARY_UNAVAILABLE="+strconv.FormatBool(tc.artifactUnavailable))
+			}
 			if tc.rendered {
 				summary, plan := "No resource changes.", "No changes."
 				if tc.oversized {
 					summary, plan = strings.Repeat("s", 30000), strings.Repeat("p", 70000)
 				}
-				if err := os.WriteFile(cmd.Dir+"/plan-summary.md", []byte(summary), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(summaryDir, "plan-summary.md"), []byte(summary), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(cmd.Dir+"/terraform-plan.txt", []byte(plan), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(summaryDir, "terraform-plan.txt"), []byte(plan), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -718,7 +842,7 @@ process.stdout.write(JSON.stringify(result));
 			if tc.wantID == 0 {
 				return
 			}
-			for _, want := range []string{versioned + tc.run + "/" + tc.attempt + " -->", head, "https://github.com/example/infra/actions/runs/1000/attempts/" + tc.attempt, tc.wantStatus} {
+			for _, want := range []string{versioned + tc.run + "/" + tc.attempt + " -->", head, "https://github.com/example/infra/actions/runs/1000/attempts/" + resultAttempt, tc.wantStatus} {
 				if !strings.Contains(result.Body, want) {
 					t.Errorf("comment lacks %q", want)
 				}
@@ -726,10 +850,112 @@ process.stdout.write(JSON.stringify(result));
 			if !tc.rendered && (strings.Contains(result.Body, "No changes.") || strings.Contains(result.Body, "Full plan output")) {
 				t.Error("failed run includes stale plan output")
 			}
+			if tc.artifactUnavailable && !strings.Contains(result.Body, "**Stale plan.**") {
+				t.Error("missing artifact must mark the previous result stale")
+			}
 			if length := utf8.RuneCountInString(result.Body); length > 60000 {
 				t.Errorf("comment body length = %d characters, want at most 60000", length)
 			}
 		})
+	}
+}
+
+func TestTerraformSerializedPlanCommentKeepsNewestOverlappingRun(t *testing.T) {
+	jobs := terraformPlanRender(t, map[string]any{"github": map[string]any{"serializePlans": true}})
+	writer := jobs["plan-comment"]
+	if _, ok := jobs["plan-comment"]; !ok {
+		// Exercise the original writer too, so this test reproduces the race on main.
+		writer = jobs["plan"]
+	}
+	_, step := terraformPlanFindStep(writer, func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/github-script@")
+	})
+	if step.With["script"] == "" {
+		t.Fatal("missing Terraform plan comment script")
+	}
+	input, err := json.Marshal(map[string]string{
+		"group":  writer.Concurrency.Group,
+		"script": step.With["script"],
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const program = `
+const assert = require('node:assert/strict');
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const publish = new Function('context', 'github', 'process', 'require', 'return (async () => {\n' + input.script + '\n})();');
+const context = {
+  repo: {owner: 'example', repo: 'infra'},
+  issue: {number: 42},
+  payload: {pull_request: {head: {sha: 'same-head'}}},
+  serverUrl: 'https://github.com',
+  runId: 1000,
+};
+const groupFor = checks => {
+  const github = {event_name: 'pull_request', event: {pull_request: {number: context.issue.number}}};
+  const needs = {check: {result: checks}};
+  const format = (pattern, pr) => pattern.replace('{0}', pr);
+  const expression = input.group.match(/^\${{\s*(.*?)\s*}}$/);
+  return expression ? new Function('github', 'needs', 'format', 'return ' + expression[1])(github, needs, format) : input.group;
+};
+const bot = {type: 'Bot', login: 'github-actions[bot]'};
+const summaryMarker = '<!-- terraform-plan-summary -->';
+const runMarker = '<!-- terraform-plan-run: ';
+const groupsMatch = groupFor('success') !== '' && groupFor('success') === groupFor('failure');
+for (const existing of [true, false]) {
+  for (const olderPlanSucceeded of [true, false]) {
+    for (const order of [[11, 10], [10, 11]]) {
+      const label = JSON.stringify({existing, olderPlanSucceeded, order});
+      const comments = existing ? [{id: 1, user: bot, body: summaryMarker + '\n' + runMarker + '9/1 -->\n'}] : [];
+      const invoke = (run, gate) => {
+        const rendered = run === 10 ? olderPlanSucceeded : !olderPlanSucceeded;
+        const github = {
+          // Take a snapshot so an in-flight reader can't see a later mutation.
+          paginate: async () => comments.map(comment => ({...comment})),
+          rest: {
+            pulls: {get: async () => {
+              await gate;
+              return {data: {head: {sha: 'same-head'}}};
+            }},
+            issues: {
+              listComments: () => {},
+              createComment: async ({body}) => { comments.push({id: comments.length + 1, user: bot, body}); },
+              updateComment: async ({comment_id, body}) => { comments.find(comment => comment.id === comment_id).body = body; },
+            },
+          },
+        };
+        const env = {GITHUB_RUN_NUMBER: run, GITHUB_RUN_ATTEMPT: 1, PLAN_SUMMARY_RENDERED: String(rendered),
+          PLAN_SUMMARY_ATTEMPT: 1, PLAN_SUMMARY_DIR: '/download'};
+        return publish(context, github, {env}, name =>
+          name === 'fs' ? {readFileSync: () => 'Rendered plan'} : require(name));
+      };
+      // Model job concurrency from the rendered group. In different groups both
+      // snapshots are taken before either write, and gates pick the write order.
+      if (groupsMatch) {
+        await invoke(order[0]);
+        await invoke(order[1]);
+      } else {
+        let releaseSecond;
+        const gate = new Promise(resolve => { releaseSecond = resolve; });
+        const first = invoke(order[0]);
+        const second = invoke(order[1], gate);
+        await first;
+        releaseSecond();
+        await second;
+      }
+      assert.equal(comments.length, 1, label + ' should have exactly one comment');
+      assert.ok(comments[0].body.includes(runMarker + '11/1 -->'), label + ' should keep the newer run');
+      assert.ok(comments[0].body.includes(olderPlanSucceeded ? 'failed before rendering' : 'Rendered plan'),
+        label + ' should keep the newer result');
+    }
+  }
+}
+`
+	cmd := exec.Command("bun", "-e", program) //nolint:gosec // evaluates the rendered comment script with mocked GitHub
+	cmd.Stdin = bytes.NewReader(input)
+	if got, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("evaluate overlapping plan comment writes: %v\n%s", err, got)
 	}
 }
 

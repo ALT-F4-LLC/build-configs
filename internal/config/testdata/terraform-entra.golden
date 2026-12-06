@@ -97,22 +97,23 @@ jobs:
   plan:
     concurrency:
       cancel-in-progress: false
-      # Comment-only jobs must not displace a pending deployment in tf-lock.
-      group: ${{ github.event_name == 'pull_request' && needs.check.result == 'failure' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}
+      group: tf-lock
     env:
       ARM_CLIENT_ID: "${{ vars.ENTRA_PLAN_CLIENT_ID }}"
       ARM_TENANT_ID: ${{ vars.ENTRA_TENANT_ID }}
       ARM_USE_OIDC: true
       DOPPLER_IDENTITY_ID: "${{ vars.DOPPLER_PLAN_IDENTITY_ID }}"
       TF_VAR_owners: ${{ vars.ENTRA_OWNERS }}
-    # A same-repository PR can still report a stale plan after failed checks.
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.check.result == 'success' || (github.event_name == 'pull_request' && needs.check.result == 'failure')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.check.result == 'success' }}
     needs:
     - check
+    outputs:
+      summary-artifact-id: ${{ steps.upload-comment-summary.outputs.artifact-id }}
+      summary-rendered: ${{ steps.render-plan-summary.outcome == 'success' }}
+      summary-attempt: ${{ github.run_attempt }}
     permissions:
       contents: read
       id-token: write
-      pull-requests: write
     runs-on: altf4llc
     steps:
     - uses: aws-actions/configure-aws-credentials@v6
@@ -174,11 +175,59 @@ jobs:
         cat terraform-plan.txt
         echo "::endgroup::"
       shell: bash .github/vorpal-shell.sh {0}
+    - uses: actions/upload-artifact@v7
+      if: "needs.check.result == 'success' && (github.ref == 'refs/heads/main')"
+      with:
+        name: tf-plan
+        path: |
+          terraform.tfplan
+          .terraform.lock.hcl
+        retention-days: 1
+        include-hidden-files: true
+    - if: ${{ !cancelled() && steps.render-plan-summary.outcome == 'success' }}
+      id: upload-comment-summary
+      name: Upload rendered PR plan
+      uses: actions/upload-artifact@v7
+      with:
+        name: terraform-plan-comment-${{ github.run_attempt }}
+        path: |
+          plan-summary.md
+          terraform-plan.txt
+        if-no-files-found: error
+        retention-days: 1
+
+  plan-comment:
+    # Serialize all sticky comment writes for this PR independently of tf-lock.
+    concurrency:
+      group: ${{ format('tf-plan-comment-{0}', github.event.pull_request.number) }}
+      cancel-in-progress: false
+      queue: max
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (needs.check.result == 'failure' || needs.plan.result == 'success' || needs.plan.result == 'failure') }}
+    needs:
+    - check
+    - plan
+    permissions:
+      pull-requests: write
+    runs-on: altf4llc
+    steps:
+    - if: needs.plan.outputs.summary-artifact-id != ''
+      id: download-comment-summary
+      name: Download rendered PR plan
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ needs.plan.outputs.summary-artifact-id }}
+        path: ${{ runner.temp }}/terraform-plan-comment
     - if: github.event_name == 'pull_request' && !cancelled()
       name: Comment plan on pull request
       uses: actions/github-script@v9
       env:
-        PLAN_SUMMARY_RENDERED: ${{ steps.render-plan-summary.outcome == 'success' }}
+        PLAN_SUMMARY_RENDERED: ${{ steps.download-comment-summary.outcome == 'success' }}
+        PLAN_SUMMARY_UNAVAILABLE: ${{ needs.plan.outputs.summary-rendered == 'true' && steps.download-comment-summary.outcome != 'success' }}
+        PLAN_SUMMARY_ATTEMPT: ${{ needs.plan.outputs.summary-attempt }}
+        PLAN_SUMMARY_DIR: ${{ steps.download-comment-summary.outputs.download-path }}
       with:
         script: |
           const { owner, repo } = context.repo;
@@ -186,8 +235,12 @@ jobs:
           const headSHA = context.payload.pull_request.head.sha;
           const runNumber = Number(process.env.GITHUB_RUN_NUMBER);
           const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
-          const runURL = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}/attempts/${runAttempt}`;
-          const runLink = `[Workflow run #${runNumber} (attempt ${runAttempt})](${runURL})`;
+          // A publisher-only retry can reuse the plan from a previous attempt.
+          const resultAttempt = process.env.PLAN_SUMMARY_RENDERED === 'true'
+            ? Number(process.env.PLAN_SUMMARY_ATTEMPT)
+            : runAttempt;
+          const runURL = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}/attempts/${resultAttempt}`;
+          const runLink = `[Workflow run #${runNumber} (attempt ${resultAttempt})](${runURL})`;
           const comments = await github.paginate(github.rest.issues.listComments, {
             owner,
             repo,
@@ -208,9 +261,10 @@ jobs:
             return;
           }
           const header = `<!-- terraform-plan-summary -->\n<!-- terraform-plan-run: ${runNumber}/${runAttempt} -->\n## Terraform Plan Summary\n\nPR head: \`${headSHA}\` · ${runLink}\n\n`;
-          let body = header + (existing
-            ? '**Stale plan.** This run failed before rendering a plan.'
-            : '**No current plan.** This run failed before rendering a plan.');
+          const failure = process.env.PLAN_SUMMARY_UNAVAILABLE === 'true'
+            ? 'The rendered plan could not be retrieved.'
+            : 'This run failed before rendering a plan.';
+          let body = header + (existing ? '**Stale plan.** ' : '**No current plan.** ') + failure;
           // A failed run can leave partial files, or files from a previous runner job.
           if (process.env.PLAN_SUMMARY_RENDERED === 'true') {
             const fs = require('fs');
@@ -219,11 +273,13 @@ jobs:
             const fence = '`'.repeat(3);
             // A summary of thousands of resources must leave room for the plan.
             const summaryLimit = 20000;
-            let summary = fs.readFileSync('plan-summary.md', 'utf8');
+            const { join } = require('node:path');
+            const readPlanFile = (name) => fs.readFileSync(join(process.env.PLAN_SUMMARY_DIR, name), 'utf8');
+            let summary = readPlanFile('plan-summary.md');
             if (summary.length > summaryLimit) {
               summary = summary.slice(0, summaryLimit) + '\n\n... summary truncated; see the full plan below or in the workflow logs.\n';
             }
-            let plan = fs.readFileSync('terraform-plan.txt', 'utf8');
+            let plan = readPlanFile('terraform-plan.txt');
             const wrap = (text) =>
               `${header}${summary}\n<details>\n<summary>Full plan output</summary>\n\n${fence}hcl\n${text}\n${fence}\n</details>`;
             body = wrap(plan);
@@ -242,15 +298,6 @@ jobs:
           } else {
             await github.rest.issues.createComment({ owner, repo, issue_number, body });
           }
-    - uses: actions/upload-artifact@v7
-      if: "needs.check.result == 'success' && (github.ref == 'refs/heads/main')"
-      with:
-        name: tf-plan
-        path: |
-          terraform.tfplan
-          .terraform.lock.hcl
-        retention-days: 1
-        include-hidden-files: true
 
   apply:
     concurrency:
