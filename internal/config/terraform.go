@@ -88,6 +88,8 @@ type TerraformConfig struct {
 	Scaffold TerraformScaffoldConfig `json:"scaffold,omitempty" yaml:"scaffold,omitempty"`
 	Schedule *string                 `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 	Vorpal   TerraformVorpalConfig   `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
+	// RenovateEKSAddons renders a separate repository config for self-hosted Renovate.
+	RenovateEKSAddons bool `json:"renovateEksAddons,omitempty" yaml:"renovateEksAddons,omitempty"`
 }
 
 // TerraformJustfileConfig customizes generated Terraform Just recipes.
@@ -262,7 +264,7 @@ func NewTerraformConfig(c Config) TerraformConfig {
 }
 
 func (c TerraformConfig) renderMap() templates.RenderMap {
-	return templates.RenderMap{
+	files := templates.RenderMap{
 		templates.AllCommonTemplates: {
 			".github/renovate.json",
 		},
@@ -276,6 +278,10 @@ func (c TerraformConfig) renderMap() templates.RenderMap {
 			"justfile",
 		},
 	}
+	if c.RenovateEKSAddons {
+		files[templates.TerraformTemplates] = append(files[templates.TerraformTemplates], ".github/renovate-eks.json")
+	}
+	return files
 }
 
 func (c TerraformConfig) Render() error {
