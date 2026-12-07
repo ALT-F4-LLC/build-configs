@@ -1,9 +1,12 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,6 +121,37 @@ func TestTerraformEKSAddonRenovateConfig(t *testing.T) {
 	eks := terraformVorpalReadFile(t, ".github/renovate-eks.json")
 	if strings.Contains(standard, "aws-eks-addon") || !strings.Contains(eks, `"datasourceTemplate": "aws-eks-addon"`) {
 		t.Error("the EKS addon datasource must only be present in the separate Renovate config")
+	}
+
+	var renovate struct {
+		CustomManagers []struct {
+			MatchStrings []string `json:"matchStrings"`
+		} `json:"customManagers"`
+	}
+	if err := json.Unmarshal([]byte(eks), &renovate); err != nil {
+		t.Fatalf("parse generated EKS Renovate config: %v", err)
+	}
+	if len(renovate.CustomManagers) != 1 || len(renovate.CustomManagers[0].MatchStrings) != 1 {
+		t.Fatal("expected one EKS add-on regex manager with one pattern")
+	}
+	pattern, err := regexp.Compile(renovate.CustomManagers[0].MatchStrings[0])
+	if err != nil {
+		t.Fatalf("compile EKS add-on pattern: %v", err)
+	}
+	depNameIndex := pattern.SubexpIndex("depName")
+	if depNameIndex < 0 {
+		t.Fatal("pattern must capture depName")
+	}
+	pins := `# renovate: eksAddonsFilter={"kubernetesVersion":"1.36","addonName":"aws-ebs-csi-driver"}
+addon_version = "v1.68.1-eksbuild.1"
+# renovate: eksAddonsFilter={"addonName": "cert-manager", "kubernetesVersion": "1.36"}
+addon_version = "v1.21.3-eksbuild.1"`
+	var names []string
+	for _, match := range pattern.FindAllStringSubmatch(pins, -1) {
+		names = append(names, match[depNameIndex])
+	}
+	if want := []string{"aws-ebs-csi-driver", "cert-manager"}; !slices.Equal(names, want) {
+		t.Errorf("dependency names = %q, want %q", names, want)
 	}
 }
 

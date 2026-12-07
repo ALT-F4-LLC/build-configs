@@ -14,7 +14,7 @@
             "customType": "regex",
             "managerFilePatterns": ["/\\.tf$/"],
             "matchStrings": [
-                "(?:^|\\r?\\n)[ \\t]*# renovate: eksAddonsFilter=(?<packageName>\\{[^\\r\\n]+\\})[ \\t]*\\r?\\n[ \\t]*(?<depName>[A-Za-z0-9_-]+)[ \\t]*=[ \\t]*\"(?<currentValue>v?[0-9]+\\.[0-9]+\\.[0-9]+-eksbuild\\.[0-9]+)\""
+                "(?:^|\\r?\\n)[ \\t]*# renovate: eksAddonsFilter=(?<packageName>\\{[^\\r\\n]*?\"addonName\"[ \\t]*:[ \\t]*\"(?<depName>[A-Za-z0-9_-]+)\"[^\\r\\n]*\\})[ \\t]*\\r?\\n[ \\t]*[A-Za-z0-9_-]+[ \\t]*=[ \\t]*\"(?<currentValue>v?[0-9]+\\.[0-9]+\\.[0-9]+-eksbuild\\.[0-9]+)\""
             ],
             "datasourceTemplate": "aws-eks-addon",
             "versioningTemplate": "aws-eks-addon"
