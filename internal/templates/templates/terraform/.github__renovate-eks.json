@@ -5,7 +5,7 @@
     ],
     "enabledManagers": ["custom.regex"],
     "branchPrefix": "renovate-eks/",
-    "dependencyDashboard": false,
+    "dependencyDashboard": {"enabled": false},
     "automerge": false,
     "prHourlyLimit": 0,
     "separateMajorMinor": false,
