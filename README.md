@@ -361,6 +361,11 @@ package-metadata refresh options together.
 - `serializePlans: true` puts every plan in `tf-lock` and keeps Terraform's
   state lock enabled. The default remains one lock-free plan per pull request.
 
+Set `parameters.renovateEksAddons: true` to generate `.github/renovate-eks.json`
+for annotated EKS add-on pins in Terraform files. Point the self-hosted
+Renovate instance at this file with `configFileNames`. Hosted Renovate still
+reads the standard `.github/renovate.json`.
+
 `parameters.justfile` can add template-independent recipe wiring:
 
 - `checkRecipes` makes the generated `check` recipe depend on the listed

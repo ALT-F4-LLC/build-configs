@@ -99,6 +99,28 @@ func TestTerraformSnapshot(t *testing.T) {
 	}
 }
 
+func TestTerraformEKSAddonRenovateConfig(t *testing.T) {
+	config := Config{
+		Name:       "example",
+		Template:   TerraformName,
+		Parameters: map[string]any{"renovateEksAddons": true},
+	}
+	templater, err := config.GetTemplater()
+	if err != nil {
+		t.Fatalf("load Terraform options: %v", err)
+	}
+	t.Chdir(t.TempDir())
+	if err := templater.Render(); err != nil {
+		t.Fatalf("render Terraform configs: %v", err)
+	}
+
+	standard := terraformVorpalReadFile(t, ".github/renovate.json")
+	eks := terraformVorpalReadFile(t, ".github/renovate-eks.json")
+	if strings.Contains(standard, "aws-eks-addon") || !strings.Contains(eks, `"datasourceTemplate": "aws-eks-addon"`) {
+		t.Error("the EKS addon datasource must only be present in the separate Renovate config")
+	}
+}
+
 func TestTerraformEntraExampleSnapshot(t *testing.T) {
 	tf := terraformEntraExampleConfig(t)
 
