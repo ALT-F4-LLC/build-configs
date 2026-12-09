@@ -868,9 +868,13 @@ release artifact contains that binary. Generation adds the TypeScript Vorpal
 program and scaffolds its Bun manifest, lockfile and TypeScript config on first
 use.
 
+List any additional repository-relative build inputs in
+`parameters.vorpal.includes`, such as `[proto, assets]`. The release build
+includes `Cargo.toml`, `Cargo.lock`, `build.rs` and `src/` by default.
+
 The generated `just check` runs locked Cargo build, test and Clippy with
-warnings denied. Without image
-configuration, CI also packages the release binary. Run `just package-all`
+warnings denied. Without image configuration, CI also packages the release
+binary. Run `just package-all`
 from the Vorpal development environment to build that artifact locally.
 
 To build an OCI image, set `parameters.image.repository` to the existing ECR

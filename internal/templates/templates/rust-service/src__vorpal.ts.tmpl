@@ -31,7 +31,11 @@ const imageSystems = [
 function buildBinary(context: ConfigContext, systems: string[]): Promise<string> {
   // For a root Cargo package the SDK uses the artifact name as the bin target.
   return new Rust(binary, systems)
-    .withIncludes(["Cargo.lock", "Cargo.toml", "build.rs", "src"])
+    .withIncludes([
+{{- range .SourceIncludes }}
+      {{ $.JSString . }},
+{{- end }}
+    ])
     .withExcludes(["src/vorpal.ts"])
     .build(context);
 }

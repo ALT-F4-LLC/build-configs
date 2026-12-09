@@ -1,5 +1,5 @@
 fn message() -> &'static str {
-    "rust-service-proof"
+    include_str!("../data/message.txt").trim_end()
 }
 
 fn main() {

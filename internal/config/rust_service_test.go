@@ -16,7 +16,7 @@ func TestRustServiceSnapshots(t *testing.T) {
 		{name: "default"},
 		{
 			name: "image",
-			yaml: "parameters:\n  binary: service-bin\n  image:\n    repository: example/service\n    roleArn: arn:aws:iam::000000000000:role/publish\n",
+			yaml: "parameters:\n  binary: service-bin\n  vorpal:\n    includes: [proto]\n  image:\n    repository: example/service\n    roleArn: arn:aws:iam::000000000000:role/publish\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,5 +110,15 @@ func TestRustServiceRejectsInvalidBinary(t *testing.T) {
 				t.Errorf("accepted invalid binary %q", binary)
 			}
 		})
+	}
+}
+
+func TestRustServiceRejectsNonRelativeIncludes(t *testing.T) {
+	for _, include := range []string{"", ".", "/proto", "./proto", "src/../proto", "../proto"} {
+		cfg := NewRustServiceConfig(Config{Name: "example"})
+		cfg.Vorpal.Includes = []string{include}
+		if err := cfg.validate(); err == nil {
+			t.Errorf("accepted invalid vorpal.includes entry %q", include)
+		}
 	}
 }

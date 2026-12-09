@@ -35,6 +35,7 @@ watch_vorpal_input 'Cargo.lock'
 watch_vorpal_input 'Cargo.toml'
 watch_vorpal_input 'build.rs'
 watch_vorpal_input 'src'
+watch_vorpal_input 'proto'
 watch_vorpal_input 'tests'
 
 use vorpal
@@ -649,6 +650,7 @@ includes = [
     "Cargo.toml",
     "build.rs",
     "src",
+    "proto",
     "tests",
 ]
 
@@ -867,7 +869,13 @@ const imageSystems = [
 function buildBinary(context: ConfigContext, systems: string[]): Promise<string> {
   // For a root Cargo package the SDK uses the artifact name as the bin target.
   return new Rust(binary, systems)
-    .withIncludes(["Cargo.lock", "Cargo.toml", "build.rs", "src"])
+    .withIncludes([
+      "Cargo.lock",
+      "Cargo.toml",
+      "build.rs",
+      "src",
+      "proto",
+    ])
     .withExcludes(["src/vorpal.ts"])
     .build(context);
 }

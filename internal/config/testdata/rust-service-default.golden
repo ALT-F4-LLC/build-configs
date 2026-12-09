@@ -395,7 +395,12 @@ const binary = "example-service";
 function buildBinary(context: ConfigContext, systems: string[]): Promise<string> {
   // For a root Cargo package the SDK uses the artifact name as the bin target.
   return new Rust(binary, systems)
-    .withIncludes(["Cargo.lock", "Cargo.toml", "build.rs", "src"])
+    .withIncludes([
+      "Cargo.lock",
+      "Cargo.toml",
+      "build.rs",
+      "src",
+    ])
     .withExcludes(["src/vorpal.ts"])
     .build(context);
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"io/fs"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
 )
@@ -15,6 +16,9 @@ const rustServicePublishCondition = "github.event_name == 'push' && github.ref =
 type RustServiceConfig struct {
 	servicePublishingConfig
 	Binary string `json:"binary,omitempty" yaml:"binary,omitempty"`
+	Vorpal struct {
+		Includes []string `json:"includes,omitempty" yaml:"includes,omitempty"`
+	} `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
 }
 
 func NewRustServiceConfig(c Config) RustServiceConfig {
@@ -24,8 +28,12 @@ func NewRustServiceConfig(c Config) RustServiceConfig {
 	}
 }
 
+func (c RustServiceConfig) SourceIncludes() []string {
+	return append([]string{"Cargo.lock", "Cargo.toml", "build.rs", "src"}, c.Vorpal.Includes...)
+}
+
 func (c RustServiceConfig) VorpalSourceIncludes() []string {
-	return append(terraformVorpalSourceIncludes(), "Cargo.lock", "Cargo.toml", "build.rs", "src", "tests")
+	return append(append(terraformVorpalSourceIncludes(), c.SourceIncludes()...), "tests")
 }
 
 func (c RustServiceConfig) PublishIf() string {
@@ -45,6 +53,11 @@ func (c RustServiceConfig) validate() error {
 	}
 	if c.Binary == c.DevEnvironment() || c.HasImage() && c.Binary == c.ImageArtifact() {
 		return fmt.Errorf("binary %q conflicts with a generated Vorpal artifact name", c.Binary)
+	}
+	for _, include := range c.Vorpal.Includes {
+		if include == "." || !fs.ValidPath(include) {
+			return fmt.Errorf("vorpal.includes entry %q must be a repository-relative file or directory", include)
+		}
 	}
 	return c.Image.validate()
 }

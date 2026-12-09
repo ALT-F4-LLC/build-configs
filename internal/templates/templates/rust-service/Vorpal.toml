@@ -8,7 +8,7 @@ language = "typescript"
 [source]
 includes = [
 {{- range .VorpalSourceIncludes }}
-    {{ printf "%q" . }},
+    {{ $.JSString . }},
 {{- end }}
 ]
 

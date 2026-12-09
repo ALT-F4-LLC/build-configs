@@ -3,6 +3,8 @@ template: rust-service
 visibility: public
 parameters:
   binary: fixture-server
+  vorpal:
+    includes: [data]
   image:
     repository: proof/rust-service
     roleArn: arn:aws:iam::000000000000:role/not-used-by-proof
