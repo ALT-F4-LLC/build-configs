@@ -293,6 +293,18 @@ func (c Config) GetTemplater() (Templater, error) {
 	}
 
 	switch c.Template {
+	case ManifestFluxName:
+		var tpl ManifestFluxConfig
+		b, err := json.Marshal(c.Parameters)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(b, &tpl); err != nil {
+			return nil, err
+		}
+		tpl.Config = c
+		return tpl, tpl.validate()
+
 	case "go-cobra-cli":
 		if Debug {
 			fmt.Println("loading go-cobra-cli templater")
