@@ -12,13 +12,28 @@ parameters:
   roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-manifest-flux
 `
 
+const manifestArgocdTestConfig = `name: manifest-argocd
+template: manifest-argocd
+parameters:
+  roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-manifest-argocd
+`
+
 func TestManifestFluxSnapshot(t *testing.T) {
-	golden, err := filepath.Abs(filepath.Join("testdata", "manifest-flux.golden"))
+	testManifestCISnapshot(t, ManifestFluxName, manifestFluxTestConfig)
+}
+
+func TestManifestArgocdSnapshot(t *testing.T) {
+	testManifestCISnapshot(t, ManifestArgocdName, manifestArgocdTestConfig)
+}
+
+func testManifestCISnapshot(t *testing.T, preset, config string) {
+	t.Helper()
+	golden, err := filepath.Abs(filepath.Join("testdata", preset+".golden"))
 	if err != nil {
 		t.Fatalf("resolve golden path: %v", err)
 	}
 
-	cfg, err := loadConfigYaml([]byte(manifestFluxTestConfig + "visibility: private\n"))
+	cfg, err := loadConfigYaml([]byte(config + "visibility: private\n"))
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
@@ -36,6 +51,15 @@ func TestManifestFluxSnapshot(t *testing.T) {
 }
 
 func TestManifestFluxRunnerSettings(t *testing.T) {
+	testManifestCIRunnerSettings(t, manifestFluxTestConfig)
+}
+
+func TestManifestArgocdRunnerSettings(t *testing.T) {
+	testManifestCIRunnerSettings(t, manifestArgocdTestConfig)
+}
+
+func testManifestCIRunnerSettings(t *testing.T, config string) {
+	t.Helper()
 	for _, tc := range []struct {
 		name    string
 		options string
@@ -59,7 +83,7 @@ github:
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := loadConfigYaml([]byte(manifestFluxTestConfig + tc.options))
+			cfg, err := loadConfigYaml([]byte(config + tc.options))
 			if err != nil {
 				t.Fatalf("load config: %v", err)
 			}
