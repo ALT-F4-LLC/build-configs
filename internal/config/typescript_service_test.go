@@ -56,8 +56,8 @@ func TestTypeScriptServiceDefaultsAndConfigLoad(t *testing.T) {
 	if cfg.Entrypoint != "src/main.ts" {
 		t.Errorf("entrypoint = %q, want src/main.ts", cfg.Entrypoint)
 	}
-	if cfg.Image.Rootfs != typeScriptServiceDefaultRootfs {
-		t.Errorf("image.rootfs = %q, want %q", cfg.Image.Rootfs, typeScriptServiceDefaultRootfs)
+	if cfg.Image.Rootfs != serviceDefaultRootfs {
+		t.Errorf("image.rootfs = %q, want %q", cfg.Image.Rootfs, serviceDefaultRootfs)
 	}
 	if !slices.Equal(cfg.Image.Platforms, []string{"x86_64-linux", "aarch64-linux"}) {
 		t.Errorf("image.platforms = %q, want both Linux systems", cfg.Image.Platforms)

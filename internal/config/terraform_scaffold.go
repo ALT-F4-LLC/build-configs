@@ -27,14 +27,14 @@ var terraformForeignLockFiles = []string{"bun.lockb", "package-lock.json", "yarn
 // the build and independent of the manifest.
 const terraformTSConfig = "tsconfig.json"
 
-// addTerraformScaffold adds the Bun project files the Vorpal config program
+// addVorpalBunScaffold adds the Bun project files the Vorpal config program
 // builds from to files. Existing scaffold files are kept by default; an
 // explicit metadata refresh only updates managed package.json versions and
 // leaves lockfiles untouched. Before refreshing, managed versions must match
 // the Bun lock's root workspace metadata. package.json and bun.lock are added
 // only when neither exists, neither is in .bcignore and no other package
 // manager's lockfile exists.
-func addTerraformScaffold(files map[string]string, data any, refreshPackageMetadata bool) error {
+func addVorpalBunScaffold(files map[string]string, data any, refreshPackageMetadata bool) error {
 	ignored, err := templates.GetIgnoredFiles(".")
 	if err != nil {
 		return fmt.Errorf("failed to get ignored files: %w", err)
