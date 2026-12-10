@@ -11,13 +11,15 @@ import (
 // goTemplates are tied to the Go language, so their Vorpal config program is Go.
 var goTemplates = []string{GoCobraCliName, GoLambdaName, GoLibraryName, GoServiceName}
 
-// typeScriptTemplates are every other template: the ones not tied to a
-// programming language (terraform and terraform-module) and the TypeScript
-// frontend. Their Vorpal config program is TypeScript on @altf4llc/vorpal-sdk.
+// typeScriptTemplates scaffold a Vorpal config program in TypeScript on
+// @altf4llc/vorpal-sdk.
 var typeScriptTemplates = []string{TerraformName, TerraformModuleName, TypeScriptFrontendName, TypeScriptServiceName, RustServiceName}
 
-// A new template directory must declare which side it is on, so a template
-// that is not tied to a language cannot default to a Go config program.
+// workflowOnlyTemplates use an existing Vorpal config program in the repository.
+var workflowOnlyTemplates = []string{ManifestFluxName}
+
+// Each new template must declare which Vorpal config program it generates
+// or be covered by a workflow-only snapshot.
 func TestEveryTemplateDeclaresItsVorpalLanguage(t *testing.T) {
 	entries, err := fs.ReadDir(os.DirFS(templatesRoot), ".")
 	if err != nil {
@@ -30,12 +32,12 @@ func TestEveryTemplateDeclaresItsVorpalLanguage(t *testing.T) {
 			continue
 		}
 		seen++
-		if !slices.Contains(goTemplates, e.Name()) && !slices.Contains(typeScriptTemplates, e.Name()) {
-			t.Errorf("template %q is in neither goTemplates nor typeScriptTemplates: a template not tied to a programming language must use the TypeScript SDK", e.Name())
+		if !slices.Contains(goTemplates, e.Name()) && !slices.Contains(typeScriptTemplates, e.Name()) && !slices.Contains(workflowOnlyTemplates, e.Name()) {
+			t.Errorf("template %q must declare its Vorpal language or be workflow-only", e.Name())
 		}
 	}
-	if want := len(goTemplates) + len(typeScriptTemplates); seen != want {
-		t.Errorf("found %d template directories, the two lists name %d", seen, want)
+	if want := len(goTemplates) + len(typeScriptTemplates) + len(workflowOnlyTemplates); seen != want {
+		t.Errorf("found %d template directories, the lists name %d", seen, want)
 	}
 }
 

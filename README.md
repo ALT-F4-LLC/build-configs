@@ -243,7 +243,7 @@ Deploy and apply jobs follow those jobs, so they wait on the checks too.
 
 ### Repository Visibility and Runners
 
-Every template picks its CI runner from the top-level `visibility` key in
+Most templates pick their CI runner from the top-level `visibility` key in
 `build-configs.yaml`, beside `name` and `template`:
 
 ```yaml
@@ -310,6 +310,10 @@ parameters:
   moved to a hosted runner builds for the architecture that runner has.
 - Pull requests from forks still skip every job, because they carry neither
   secrets nor an OIDC token. A public repository keeps that guard.
+
+The `manifest-flux` preset requires private visibility and uses
+`altf4llc-k8s` for all four jobs. Its Vorpal registry setup uses Pod Identity
+and installs the amd64 GitHub CLI.
 
 ### `terraform`
 
