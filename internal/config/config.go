@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"strings"
@@ -295,6 +296,8 @@ func (c Config) GetTemplater() (Templater, error) {
 	switch c.Template {
 	case ManifestFluxName:
 		var tpl ManifestFluxConfig
+		tpl.GitHub = c.GitHub
+		tpl.GitHub.Jobs = maps.Clone(c.GitHub.Jobs)
 		b, err := json.Marshal(c.Parameters)
 		if err != nil {
 			return nil, err
@@ -302,9 +305,7 @@ func (c Config) GetTemplater() (Templater, error) {
 		if err := json.Unmarshal(b, &tpl); err != nil {
 			return nil, err
 		}
-		if tpl.GitHub.RunsOn != "" || len(tpl.GitHub.Jobs) > 0 {
-			c.GitHub = tpl.GitHub
-		}
+		c.GitHub = tpl.GitHub
 		tpl.Config = c
 		return tpl, tpl.validate()
 

@@ -46,6 +46,17 @@ func TestManifestFluxRunnerSettings(t *testing.T) {
 		{name: "public", options: "visibility: public\n", wantErr: "requires private visibility"},
 		{name: "repository override", options: "  github:\n    runsOn: ubuntu-latest\n", wantErr: `job "generate" requires runner "altf4llc-k8s"`},
 		{name: "job override", options: "  github:\n    jobs:\n      prepare:\n        runsOn: altf4llc-k8s-arm64\n", wantErr: `job "prepare" requires runner "altf4llc-k8s"`},
+		{
+			name: "job override preserves repository runner",
+			options: `  github:
+    jobs:
+      generate:
+        runsOn: altf4llc-k8s
+github:
+  runsOn: ubuntu-latest
+`,
+			wantErr: `job "prepare" requires runner "altf4llc-k8s"`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := loadConfigYaml([]byte(manifestFluxTestConfig + tc.options))
