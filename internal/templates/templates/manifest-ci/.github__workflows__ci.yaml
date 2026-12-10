@@ -3,7 +3,7 @@
 # Do not edit it by hand. Listing a path in .bcignore opts that file
 # out of generation.
 
-{{- define "manifest-flux-job" }}
+{{- define "manifest-ci-job" }}
     permissions:
       contents: read
       id-token: write
@@ -36,7 +36,7 @@
           aws-region: us-west-2
           role-to-assume: {{ .RoleARN }}
 {{- end }}
-{{- define "manifest-flux-client" }}
+{{- define "manifest-ci-client" }}
       - uses: actions/checkout@v7
 
       - run: echo "DEV=$(vorpal build --path '{{ .Name }}-shell')/bin/activate" >> $GITHUB_ENV
@@ -65,7 +65,7 @@ env:
   GH_CLI_SHA256: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
 
 jobs:
-  generate:{{ template "manifest-flux-job" . }}
+  generate:{{ template "manifest-ci-job" . }}
 
       - id: app-token
         uses: actions/create-github-app-token@v3
@@ -87,7 +87,7 @@ jobs:
           name: platform-directory-client
           path: ${{"{{"}} env.ARTIFACT {{"}}"}}
 
-  prepare:{{ template "manifest-flux-job" . }}
+  prepare:{{ template "manifest-ci-job" . }}
 
       - uses: actions/checkout@v7
 
@@ -122,15 +122,15 @@ jobs:
   lint:
     needs:
       - generate
-      - prepare{{ template "manifest-flux-job" . }}
-{{ template "manifest-flux-client" . }}
+      - prepare{{ template "manifest-ci-job" . }}
+{{ template "manifest-ci-client" . }}
 
       - run: ${DEV} just lint
 
   build:
     needs:
-      - lint{{ template "manifest-flux-job" . }}
-{{ template "manifest-flux-client" . }}
+      - lint{{ template "manifest-ci-job" . }}
+{{ template "manifest-ci-client" . }}
 
       - run: ${DEV} just build
 

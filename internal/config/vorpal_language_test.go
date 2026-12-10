@@ -15,8 +15,8 @@ var goTemplates = []string{GoCobraCliName, GoLambdaName, GoLibraryName, GoServic
 // @altf4llc/vorpal-sdk.
 var typeScriptTemplates = []string{TerraformName, TerraformModuleName, TypeScriptFrontendName, TypeScriptServiceName}
 
-// workflowOnlyTemplates use an existing Vorpal config program in the repository.
-var workflowOnlyTemplates = []string{ManifestFluxName}
+// workflowOnlyTemplates lists workflow template directories that use the repository's existing Vorpal program.
+var workflowOnlyTemplates = []string{"manifest-ci"}
 
 // Each new template must declare which Vorpal config program it generates
 // or be covered by a workflow-only snapshot.
