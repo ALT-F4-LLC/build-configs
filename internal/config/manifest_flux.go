@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
@@ -20,6 +21,14 @@ type ManifestFluxConfig struct {
 }
 
 func (c ManifestFluxConfig) validate() error {
+	if c.Visibility == VisibilityPublic {
+		return errors.New("the manifest-flux template requires private visibility")
+	}
+	for _, job := range []string{"generate", "prepare", "lint", "build"} {
+		if runner := c.RunnerForJob(job); runner != PrivateKubernetesRunner {
+			return fmt.Errorf("manifest-flux job %q requires runner %q, got %q", job, PrivateKubernetesRunner, runner)
+		}
+	}
 	if !manifestFluxNamePattern.MatchString(c.Name) {
 		return errors.New("manifest-flux name must be a valid Vorpal artifact name")
 	}

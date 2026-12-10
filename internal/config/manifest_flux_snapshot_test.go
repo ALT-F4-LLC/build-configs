@@ -2,8 +2,15 @@ package config
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+const manifestFluxTestConfig = `name: manifest-flux
+template: manifest-flux
+parameters:
+  roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-manifest-flux
+`
 
 func TestManifestFluxSnapshot(t *testing.T) {
 	golden, err := filepath.Abs(filepath.Join("testdata", "manifest-flux.golden"))
@@ -11,13 +18,7 @@ func TestManifestFluxSnapshot(t *testing.T) {
 		t.Fatalf("resolve golden path: %v", err)
 	}
 
-	const config = `name: manifest-flux
-template: manifest-flux
-visibility: private
-parameters:
-  roleArn: arn:aws:iam::677459762413:role/altf4llc-gha-manifest-flux
-`
-	cfg, err := loadConfigYaml([]byte(config))
+	cfg, err := loadConfigYaml([]byte(manifestFluxTestConfig + "visibility: private\n"))
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
@@ -32,4 +33,33 @@ parameters:
 		t.Fatalf("render: %v", err)
 	}
 	terraformModuleCompareGolden(t, golden, terraformModuleSnapshot(t, out))
+}
+
+func TestManifestFluxRunnerSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		options string
+		wantErr string
+	}{
+		{name: "private default"},
+		{name: "explicit runner", options: "  github:\n    runsOn: altf4llc-k8s\n"},
+		{name: "public", options: "visibility: public\n", wantErr: "requires private visibility"},
+		{name: "repository override", options: "  github:\n    runsOn: ubuntu-latest\n", wantErr: `job "generate" requires runner "altf4llc-k8s"`},
+		{name: "job override", options: "  github:\n    jobs:\n      prepare:\n        runsOn: altf4llc-k8s-arm64\n", wantErr: `job "prepare" requires runner "altf4llc-k8s"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadConfigYaml([]byte(manifestFluxTestConfig + tc.options))
+			if err != nil {
+				t.Fatalf("load config: %v", err)
+			}
+			_, err = cfg.GetTemplater()
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("select template: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("select template error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
 }

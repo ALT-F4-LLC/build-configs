@@ -302,6 +302,9 @@ func (c Config) GetTemplater() (Templater, error) {
 		if err := json.Unmarshal(b, &tpl); err != nil {
 			return nil, err
 		}
+		if tpl.GitHub.RunsOn != "" || len(tpl.GitHub.Jobs) > 0 {
+			c.GitHub = tpl.GitHub
+		}
 		tpl.Config = c
 		return tpl, tpl.validate()
 
