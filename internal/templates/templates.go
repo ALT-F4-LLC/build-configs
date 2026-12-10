@@ -35,6 +35,9 @@ var (
 	//go:embed all:templates/go-library/*
 	goLibraryFS embed.FS
 
+	//go:embed all:templates/manifest-flux/*
+	manifestFluxFS embed.FS
+
 	//go:embed all:templates/terraform/*
 	terraformFS embed.FS
 
@@ -58,6 +61,7 @@ var (
 	GoLambdaTemplates           *template.Template
 	GoLibraryTemplates          *template.Template
 	GoServiceTemplates          *template.Template
+	ManifestFluxTemplates       *template.Template
 	TerraformTemplates          *template.Template
 	TerraformModuleTemplates    *template.Template
 	TypeScriptFrontendTemplates *template.Template
@@ -79,6 +83,7 @@ func init() {
 	GoLambdaTemplates = template.Must(template.ParseFS(goLambdaFS, "templates/go-lambda/*"))
 	GoLibraryTemplates = template.Must(template.ParseFS(goLibraryFS, "templates/go-library/*"))
 	GoServiceTemplates = template.Must(template.ParseFS(goServiceFS, "templates/go-service/*"))
+	ManifestFluxTemplates = template.Must(template.ParseFS(manifestFluxFS, "templates/manifest-flux/*"))
 	TerraformTemplates = template.Must(template.ParseFS(terraformFS, "templates/terraform/*"))
 	TerraformModuleTemplates = template.Must(template.ParseFS(terraformModuleFS, "templates/terraform-module/*"))
 	TypeScriptFrontendTemplates = template.Must(template.ParseFS(typeScriptFrontendFS, "templates/typescript-frontend/*"))

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"strings"
@@ -293,6 +294,21 @@ func (c Config) GetTemplater() (Templater, error) {
 	}
 
 	switch c.Template {
+	case ManifestFluxName:
+		var tpl ManifestFluxConfig
+		tpl.GitHub = c.GitHub
+		tpl.GitHub.Jobs = maps.Clone(c.GitHub.Jobs)
+		b, err := json.Marshal(c.Parameters)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(b, &tpl); err != nil {
+			return nil, err
+		}
+		c.GitHub = tpl.GitHub
+		tpl.Config = c
+		return tpl, tpl.validate()
+
 	case "go-cobra-cli":
 		if Debug {
 			fmt.Println("loading go-cobra-cli templater")
