@@ -863,6 +863,52 @@ The generated `cmd/vorpal/main.go` needs the Vorpal Go SDK at or after
 or later for a build that attaches the private module credential, as
 `go-lambda` does.
 
+### `rust-service`
+
+`rust-service` builds one root Cargo package with Vorpal 0.6.0. Provide
+`Cargo.toml`, a committed `Cargo.lock` and Rust sources under `src/`. Set
+`parameters.binary` when the Cargo binary target differs from `name`. The
+release artifact contains that binary. Generation adds the TypeScript Vorpal
+program and scaffolds its Bun manifest, lockfile and TypeScript config on first
+use.
+
+List any additional repository-relative build inputs in
+`parameters.vorpal.includes`, such as `[proto, assets]`. The release build
+includes `Cargo.toml`, `Cargo.lock`, `build.rs` and `src/` by default.
+
+The generated `just check` runs locked Cargo build, test and Clippy with
+warnings denied. Without image configuration, CI also packages the release
+binary. Run `just package-all`
+from the Vorpal development environment to build that artifact locally.
+
+To build an OCI image, set `parameters.image.repository` to the existing ECR
+repository path and `parameters.image.roleArn` to the existing publish role.
+The remaining image settings are:
+
+- `account` and `region` default to `677459762413` and `us-west-2`.
+- `rootfs` defaults to the Vorpal alias `linux-vorpal:latest`. The binary is
+  available in the image at `/usr/local/bin/<binary>`. Pass that path as the
+  container command when running it.
+- `platforms` defaults to `[x86_64-linux, aarch64-linux]`. Each platform builds
+  on its native runner. Per-job runner overrides take precedence over the
+  repository runner and the visibility defaults.
+- `githubEnvironment` optionally sets the environment on publish jobs.
+- `smokeTest` optionally sets an argv array to run on each published image.
+
+Pull requests from the same repository run checks and build images. A push to
+`main` publishes architecture images to ECR and, for two platforms, merges
+their digests into a multi-platform tag. ECR authentication uses OIDC on
+publish jobs. See the [Rust service proof configuration](./examples/rust-service-proof/build-configs.yaml).
+
+#### Known Limits with Vorpal 0.6.0
+
+- An explicit `[lib]` with the inferred `src/lib.rs` path breaks binary and
+  image packaging. The SDK's vendor step stages only `Cargo.toml` and
+  `Cargo.lock` and creates a stub `src/main.rs`. Cargo checks from the checkout
+  can still pass.
+- Keep `.cargo/config.toml` out of `parameters.vorpal.includes`. It collides
+  with the SDK's vendor symlink at the same path.
+
 ### `typescript-service`
 
 `typescript-service` builds Bun/TypeScript services with the Vorpal TypeScript

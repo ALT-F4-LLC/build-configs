@@ -303,7 +303,7 @@ func (c TerraformConfig) Render() error {
 	}
 	files["./"+terraformVorpalProgram] = vorpalProgram
 
-	if err := addTerraformScaffold(files, c, c.Scaffold.RefreshPackageMetadata); err != nil {
+	if err := addVorpalBunScaffold(files, c, c.Scaffold.RefreshPackageMetadata); err != nil {
 		return err
 	}
 

@@ -1,0 +1,12 @@
+# Retain the input app and locks. CI generates the template outputs.
+/.envrc
+/.github/
+/Vorpal.toml
+/bun.lock
+/dist/
+/justfile
+/node_modules/
+/package.json
+/src/vorpal.ts
+/target/
+/tsconfig.json

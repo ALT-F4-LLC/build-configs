@@ -50,6 +50,9 @@ var (
 	//go:embed all:templates/typescript-service/*
 	typeScriptServiceFS embed.FS
 
+	//go:embed all:templates/rust-service/*
+	rustServiceFS embed.FS
+
 	//go:embed all:templates/common/image-publishing/*
 	imagePublishingFS embed.FS
 
@@ -66,6 +69,7 @@ var (
 	TerraformModuleTemplates    *template.Template
 	TypeScriptFrontendTemplates *template.Template
 	TypeScriptServiceTemplates  *template.Template
+	RustServiceTemplates        *template.Template
 	ImagePublisherTemplates     *template.Template
 )
 
@@ -90,6 +94,8 @@ func init() {
 	TypeScriptServiceTemplates = template.Must(template.ParseFS(typeScriptServiceFS, "templates/typescript-service/*"))
 	ImagePublisherTemplates = template.Must(template.ParseFS(imagePublishingFS, "templates/common/image-publishing/*"))
 	TypeScriptServiceTemplates = template.Must(TypeScriptServiceTemplates.ParseFS(imagePublishingFS, "templates/common/image-publishing/*.tmpl"))
+	RustServiceTemplates = template.Must(template.ParseFS(rustServiceFS, "templates/rust-service/*"))
+	RustServiceTemplates = template.Must(RustServiceTemplates.ParseFS(imagePublishingFS, "templates/common/image-publishing/*.tmpl"))
 }
 
 func RenderTemplates(in RenderMap, context any) (map[string]string, error) {

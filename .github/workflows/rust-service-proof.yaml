@@ -1,0 +1,128 @@
+name: rust-service-generated-image-proof
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/rust-service-proof.yaml
+      - examples/rust-service-proof/**
+      - cmd/build-configs/**
+      - go.mod
+      - go.sum
+      - internal/cli/**
+      - internal/config/**
+      - internal/templates/**
+
+jobs:
+  package-image:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            host: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            host: aarch64
+            runner: ubuntu-latest-arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: examples/rust-service-proof
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Generate the Rust service template
+        run: go run ../../cmd/build-configs generate
+      - name: Verify the proof uses the generated publish gates
+        run: go test ../../internal/config -run '^TestRustServiceProofPublishGates$'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          audience: sts.amazonaws.com
+          aws-region: us-west-2
+          role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-build-configs-vorpal
+      - uses: ALT-F4-LLC/setup-vorpal-action@0.2.1
+        with:
+          registry-backend: s3
+          registry-backend-s3-bucket: altf4llc-vorpal-registry
+          version: 0.6.0
+      - name: Run Cargo build, test and Clippy
+        run: just check
+        shell: bash .github/vorpal-shell.sh {0}
+      - name: Build the OCI image
+        run: just package-image
+        shell: bash .github/vorpal-shell.sh {0}
+      - name: Load and run the native image
+        env:
+          ARCH: ${{ matrix.arch }}
+          HOST_ARCH: ${{ matrix.host }}
+        run: |
+          set -euo pipefail
+          image=rust-service-proof-image:latest
+          test "$(uname -m)" = "$HOST_ARCH"
+          daemon_arch=$(docker info --format '{{.Architecture}}')
+          [[ "$daemon_arch" == "$HOST_ARCH" || "$daemon_arch" == "$ARCH" ]]
+          docker image load --input dist/rust-service-proof-image/image.tar
+          image_arch=$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')
+          printf 'host=%s docker=%s image=%s\n' "$HOST_ARCH" "$daemon_arch" "$image_arch"
+          test "$image_arch" = "linux/$ARCH"
+          test "$(docker run --rm --network none --entrypoint /usr/local/bin/fixture-server "$image")" = "rust-service-proof"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-service-proof-vorpal-lock-${{ matrix.arch }}
+          path: examples/rust-service-proof/Vorpal.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  # Use the generated conditions and inert jobs to observe GitHub's skip result.
+  push-amd64:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    needs: package-image
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: exit 1
+
+  push-arm64:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    needs: package-image
+    runs-on: ubuntu-latest-arm64
+    permissions: {}
+    steps:
+      - run: exit 1
+
+  merge:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    needs: [push-amd64, push-arm64]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: exit 1
+
+  verify-publish-skipped:
+    if: ${{ always() && github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [package-image, push-amd64, push-arm64, merge]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Assert both builds passed and publishing was skipped
+        env:
+          PACKAGE_RESULT: ${{ needs.package-image.result }}
+          PUSH_AMD64_RESULT: ${{ needs.push-amd64.result }}
+          PUSH_ARM64_RESULT: ${{ needs.push-arm64.result }}
+          MERGE_RESULT: ${{ needs.merge.result }}
+        run: |
+          test "$PACKAGE_RESULT" = success &&
+          test "$PUSH_AMD64_RESULT" = skipped &&
+          test "$PUSH_ARM64_RESULT" = skipped &&
+          test "$MERGE_RESULT" = skipped
