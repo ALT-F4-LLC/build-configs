@@ -900,6 +900,15 @@ Pull requests from the same repository run checks and build images. A push to
 their digests into a multi-platform tag. ECR authentication uses OIDC on
 publish jobs. See the [Rust service proof configuration](./examples/rust-service-proof/build-configs.yaml).
 
+#### Known Limits with Vorpal 0.6.0
+
+- An explicit `[lib]` with the inferred `src/lib.rs` path breaks binary and
+  image packaging. The SDK's vendor step stages only `Cargo.toml` and
+  `Cargo.lock` and creates a stub `src/main.rs`. Cargo checks from the checkout
+  can still pass.
+- Keep `.cargo/config.toml` out of `parameters.vorpal.includes`. It collides
+  with the SDK's vendor symlink at the same path.
+
 ### `typescript-service`
 
 `typescript-service` builds Bun/TypeScript services with the Vorpal TypeScript
