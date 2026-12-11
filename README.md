@@ -311,9 +311,9 @@ parameters:
 - Pull requests from forks still skip every job, because they carry neither
   secrets nor an OIDC token. A public repository keeps that guard.
 
-The `manifest-flux` preset requires private visibility and uses
-`altf4llc-k8s` for all four jobs. Its Vorpal registry setup uses Pod Identity
-and installs the amd64 GitHub CLI.
+The `manifest-flux` and `manifest-argocd` presets require private visibility
+and use `altf4llc-k8s` for all four jobs. Their Vorpal registry setup uses Pod
+Identity and installs the amd64 GitHub CLI.
 
 ### `terraform`
 

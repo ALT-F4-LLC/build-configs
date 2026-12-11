@@ -294,8 +294,8 @@ func (c Config) GetTemplater() (Templater, error) {
 	}
 
 	switch c.Template {
-	case ManifestFluxName:
-		var tpl ManifestFluxConfig
+	case ManifestFluxName, ManifestArgocdName:
+		var tpl ManifestCIConfig
 		tpl.GitHub = c.GitHub
 		tpl.GitHub.Jobs = maps.Clone(c.GitHub.Jobs)
 		b, err := json.Marshal(c.Parameters)
