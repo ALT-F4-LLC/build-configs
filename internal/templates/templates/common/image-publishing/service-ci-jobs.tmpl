@@ -26,6 +26,9 @@ jobs:
           path: Vorpal.lock
           if-no-files-found: warn
           retention-days: 1
+{{- template "service-build-jobs" . -}}
+{{ end }}
+{{ define "service-build-jobs" -}}
 {{- if .HasImage }}
 {{- range .ImageTargets }}
 

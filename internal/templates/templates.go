@@ -53,6 +53,9 @@ var (
 	//go:embed all:templates/rust-service/*
 	rustServiceFS embed.FS
 
+	//go:embed all:templates/python-service/*
+	pythonServiceFS embed.FS
+
 	//go:embed all:templates/common/image-publishing/*
 	imagePublishingFS embed.FS
 
@@ -70,6 +73,7 @@ var (
 	TypeScriptFrontendTemplates *template.Template
 	TypeScriptServiceTemplates  *template.Template
 	RustServiceTemplates        *template.Template
+	PythonServiceTemplates      *template.Template
 	ImagePublisherTemplates     *template.Template
 )
 
@@ -96,6 +100,8 @@ func init() {
 	TypeScriptServiceTemplates = template.Must(TypeScriptServiceTemplates.ParseFS(imagePublishingFS, "templates/common/image-publishing/*.tmpl"))
 	RustServiceTemplates = template.Must(template.ParseFS(rustServiceFS, "templates/rust-service/*"))
 	RustServiceTemplates = template.Must(RustServiceTemplates.ParseFS(imagePublishingFS, "templates/common/image-publishing/*.tmpl"))
+	PythonServiceTemplates = template.Must(template.ParseFS(pythonServiceFS, "templates/python-service/*"))
+	PythonServiceTemplates = template.Must(PythonServiceTemplates.ParseFS(imagePublishingFS, "templates/common/image-publishing/*.tmpl"))
 }
 
 func RenderTemplates(in RenderMap, context any) (map[string]string, error) {

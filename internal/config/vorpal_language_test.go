@@ -13,7 +13,7 @@ var goTemplates = []string{GoCobraCliName, GoLambdaName, GoLibraryName, GoServic
 
 // typeScriptTemplates scaffold a Vorpal config program in TypeScript on
 // @altf4llc/vorpal-sdk.
-var typeScriptTemplates = []string{TerraformName, TerraformModuleName, TypeScriptFrontendName, TypeScriptServiceName, RustServiceName}
+var typeScriptTemplates = []string{TerraformName, TerraformModuleName, TypeScriptFrontendName, TypeScriptServiceName, RustServiceName, PythonServiceName}
 
 // workflowOnlyTemplates lists workflow template directories that use the repository's existing Vorpal program.
 var workflowOnlyTemplates = []string{"manifest-ci"}
