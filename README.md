@@ -447,8 +447,9 @@ parameters:
   pushes to `main`.
 - `mainPushCheckCommand` adds a step after the primary check on pushes to
   `main`.
-- `timeoutMinutes` sets the `check` job's timeout as a positive integer in
-  minutes. Omitting it uses the GitHub Actions default.
+- `timeoutMinutes` sets the timeout for each of the `check` and `build`
+  jobs as a positive integer in minutes. Omitting it uses the GitHub Actions
+  default.
 
 The fork guard applies to both jobs. To keep a custom Vorpal wrapper or
 program, list `.github/vorpal-shell.sh` or `cmd/vorpal/main.go` in `.bcignore`.

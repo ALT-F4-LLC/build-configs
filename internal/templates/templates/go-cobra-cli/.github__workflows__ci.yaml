@@ -81,6 +81,9 @@ jobs:
       id-token: write
 {{- end }}
     runs-on: {{ .RunnerForJob "build" }}
+{{- with .CI.TimeoutMinutes }}
+    timeout-minutes: {{ . }}
+{{- end }}
     steps:
 {{- if .NeedsVorpalSetupForJob "build" }}
 {{ .VorpalSetupStepForJob "build" 6 }}
