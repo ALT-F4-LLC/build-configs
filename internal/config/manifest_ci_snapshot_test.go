@@ -54,6 +54,20 @@ func TestManifestFluxRunnerSettings(t *testing.T) {
 	testManifestCIRunnerSettings(t, manifestFluxTestConfig)
 }
 
+func TestManifestFluxHelmRenderRunner(t *testing.T) {
+	cfg, err := loadConfigYaml([]byte(manifestFluxTestConfig + `  github:
+    jobs:
+      helm-render:
+        runsOn: ubuntu-latest
+`))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if _, err := cfg.GetTemplater(); err == nil || !strings.Contains(err.Error(), `job "helm-render" requires runner "altf4llc-k8s"`) {
+		t.Fatalf("select template error = %v, want helm-render runner validation", err)
+	}
+}
+
 func TestManifestArgocdRunnerSettings(t *testing.T) {
 	testManifestCIRunnerSettings(t, manifestArgocdTestConfig)
 }

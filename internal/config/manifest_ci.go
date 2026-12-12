@@ -26,7 +26,11 @@ func (c ManifestCIConfig) validate() error {
 	if c.Visibility == VisibilityPublic {
 		return fmt.Errorf("the %s template requires private visibility", c.Template)
 	}
-	for _, job := range []string{"generate", "prepare", "lint", "build"} {
+	jobs := []string{"generate", "prepare", "lint", "build"}
+	if c.CheckHelmRender() {
+		jobs = append(jobs, "helm-render")
+	}
+	for _, job := range jobs {
 		if runner := c.RunnerForJob(job); runner != PrivateKubernetesRunner {
 			return fmt.Errorf("%s job %q requires runner %q, got %q", c.Template, job, PrivateKubernetesRunner, runner)
 		}
@@ -38,6 +42,10 @@ func (c ManifestCIConfig) validate() error {
 		return fmt.Errorf("%s parameters.roleArn must be an AWS IAM role ARN", c.Template)
 	}
 	return nil
+}
+
+func (c ManifestCIConfig) CheckHelmRender() bool {
+	return c.Template == ManifestFluxName
 }
 
 func (c ManifestCIConfig) Render() error {

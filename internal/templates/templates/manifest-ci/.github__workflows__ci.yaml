@@ -135,3 +135,13 @@ jobs:
       - run: ${DEV} just build
 
       - run: ${DEV} just test
+{{- if .CheckHelmRender }}
+  helm-render:{{ template "manifest-ci-job" . }}
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check committed Helm renders
+        run: bash ./script/check_helm_render.sh
+{{- end }}

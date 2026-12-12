@@ -312,8 +312,9 @@ parameters:
   secrets nor an OIDC token. A public repository keeps that guard.
 
 The `manifest-flux` and `manifest-argocd` presets require private visibility
-and use `altf4llc-k8s` for all four jobs. Their Vorpal registry setup uses Pod
-Identity and installs the amd64 GitHub CLI.
+and use `altf4llc-k8s` for all jobs. Their Vorpal registry setup uses AWS
+OIDC and installs the amd64 GitHub CLI. The Flux preset also runs an
+independent `helm-render` job to check committed Helm renders for drift.
 
 ### `terraform`
 
