@@ -873,6 +873,10 @@ build program on first use. Set `parameters.python.module` when the import
 name differs from the repository name with hyphens replaced by underscores.
 `parameters.python.command` overrides the executable name.
 
+The runtime build stages the project readme, declared license files, and
+standard setuptools configuration as package build inputs. Use
+`parameters.python.runtimeFiles` only for files the application reads at runtime.
+
 CI runs a full dependency audit on pull requests, then lint, secret scan,
 compile/import, pytest and the `pg`-marked migration tests against PostgreSQL
 18 via `PG_TEST_DSN`. The default recipes expect pip-audit, ruff, pyright,

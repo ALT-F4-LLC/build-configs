@@ -4,6 +4,7 @@
 // Do not edit it by hand. Listing a path in .bcignore opts that file
 // out of generation.
 
+import { isAbsolute, join, normalize } from "node:path";
 import {
   Artifact,
   ArtifactSource,
@@ -27,6 +28,33 @@ const imageArtifact = {{ .JSString .ImageArtifact }};
 const imageSystems = [{{ range .ImageTargets }}{{ $.JSString .System }}, {{ end }}];
 {{- end }}
 
+type ProjectMetadata = {
+  readme?: string | { file?: string };
+  license?: string | { file?: string };
+  "license-files"?: string[];
+};
+
+function metadataPath(path: string): string {
+  if (!path || isAbsolute(path) || path.split("/").includes("..") || normalize(path) === ".") {
+    throw new Error(`Python build metadata path must be repository-relative: ${path}`);
+  }
+  return normalize(path);
+}
+
+async function buildMetadataFiles(root: string): Promise<string[]> {
+  const manifest = Bun.TOML.parse(await Bun.file(join(root, "pyproject.toml")).text()) as {
+    project?: ProjectMetadata;
+  };
+  const project = manifest.project;
+  const readme = typeof project?.readme === "string" ? project.readme : project?.readme?.file;
+  const license = typeof project?.license === "object" ? project.license.file : undefined;
+  const files = [readme, license].filter((path): path is string => path !== undefined).map(metadataPath);
+  for (const pattern of project?.["license-files"] ?? []) {
+    files.push(...new Bun.Glob(metadataPath(pattern)).scanSync({ cwd: root, dot: true }));
+  }
+  return [...new Set(files)].sort();
+}
+
 async function buildRuntime(context: ConfigContext, cpython: string, system: string): Promise<string> {
   const uv = await new Uv().build(context);
   const source = new ArtifactSource(runtimeArtifact, ".")
@@ -34,6 +62,10 @@ async function buildRuntime(context: ConfigContext, cpython: string, system: str
 {{- range .SourceIncludes }}
       {{ $.JSString . }},
 {{- end }}
+      "setup.cfg",
+      "setup.py",
+      "MANIFEST.in",
+      ...await buildMetadataFiles(context.getArtifactContextPath()),
     ])
     .withExcludes(["src/vorpal.ts"])
     .build();

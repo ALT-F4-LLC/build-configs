@@ -28,6 +28,11 @@ func TestPythonServiceSnapshots(t *testing.T) {
 			if err := os.Mkdir(out, 0o750); err != nil {
 				t.Fatal(err)
 			}
+			if name == "default" {
+				if err := os.CopyFS(out, os.DirFS(filepath.Join(filepath.Dir(fixture), "python-service-package"))); err != nil {
+					t.Fatal(err)
+				}
+			}
 			t.Chdir(out)
 			tpl, err := cfg.GetTemplater()
 			if err != nil {
