@@ -1,0 +1,127 @@
+package config
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/ALT-F4-LLC/build-configs/internal/templates"
+)
+
+const PythonServiceName = "python-service"
+
+var (
+	pythonModulePattern      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+	pythonRuntimeFilePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+	pinnedRootfsPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
+)
+
+type PythonServiceConfig struct {
+	servicePublishingConfig
+	Python struct {
+		Command      string   `json:"command,omitempty" yaml:"command,omitempty"`
+		Module       string   `json:"module,omitempty" yaml:"module,omitempty"`
+		RuntimeFiles []string `json:"runtimeFiles,omitempty" yaml:"runtimeFiles,omitempty"`
+		RootfsImage  string   `json:"rootfsImage,omitempty" yaml:"rootfsImage,omitempty"`
+	} `json:"python,omitempty" yaml:"python,omitempty"`
+	Checks struct {
+		UseMake bool   `json:"useMake,omitempty" yaml:"useMake,omitempty"`
+		RoleARN string `json:"roleArn,omitempty" yaml:"roleArn,omitempty"`
+	} `json:"checks,omitempty" yaml:"checks,omitempty"`
+}
+
+func NewPythonServiceConfig(c Config) PythonServiceConfig {
+	cfg := PythonServiceConfig{servicePublishingConfig: newServicePublishingConfig(c)}
+	cfg.Python.Command = c.Name
+	cfg.Python.Module = strings.ReplaceAll(c.Name, "-", "_")
+	return cfg
+}
+
+func (c PythonServiceConfig) RuntimeArtifact() string { return c.Name + "-runtime" }
+
+func (c PythonServiceConfig) SourceIncludes() []string {
+	return append([]string{"pyproject.toml", "src", "uv.lock"}, c.Python.RuntimeFiles...)
+}
+
+func (c PythonServiceConfig) VorpalSourceIncludes() []string {
+	return append(terraformVorpalSourceIncludes(), c.SourceIncludes()...)
+}
+
+func (c PythonServiceConfig) PublishIf() string {
+	return "${{ " + typeScriptServicePublishCondition + " }}"
+}
+
+func (c PythonServiceConfig) BuildJobIf() string {
+	return c.ForkGuardedIf(c.SuccessfulNeeds("check"))
+}
+
+func (c PythonServiceConfig) PublishJobIf(prerequisites string) string {
+	return c.ForkGuardedIf(prerequisites + " && " + typeScriptServicePublishCondition)
+}
+
+func (c PythonServiceConfig) CheckNeedsOIDC(job string) bool {
+	return c.Checks.RoleARN != "" || c.NeedsVorpalOIDCForJob(job)
+}
+
+func (c PythonServiceConfig) CheckSetupSteps(job string, indent int) string {
+	if c.Checks.RoleARN == "" {
+		return c.VorpalSetupStepForJob(job, indent)
+	}
+	runner := c.RunnerForJob(job)
+	if runner != PrivateRunner && !runnerUsesPodIdentity(runner) {
+		return vorpalSetupStep(indent, c.Checks.RoleARN, false)
+	}
+	pad := strings.Repeat(" ", indent)
+	role := fmt.Sprintf("%s- uses: %s\n%s  with:\n%s    audience: sts.amazonaws.com\n%s    aws-region: %s\n%s    role-to-assume: %s\n",
+		pad, configureAWSAction, pad, pad, pad, hostedVorpalRegion, pad, c.Checks.RoleARN)
+	return c.VorpalSetupStepForJob(job, indent) + role
+}
+
+func (c PythonServiceConfig) validate() error {
+	if !goServiceNamePattern.MatchString(c.Name) || !goServiceNamePattern.MatchString(c.Python.Command) {
+		return fmt.Errorf("name and python.command must contain lowercase letters, digits, _ or -, starting with a letter or digit")
+	}
+	if !pythonModulePattern.MatchString(c.Python.Module) {
+		return fmt.Errorf("python.module %q must be a Python import name", c.Python.Module)
+	}
+	for _, file := range c.Python.RuntimeFiles {
+		if !pythonRuntimeFilePattern.MatchString(file) {
+			return fmt.Errorf("python.runtimeFiles entry %q must be a file at the repository root", file)
+		}
+	}
+	if c.Python.RootfsImage != "" && (!c.HasImage() || !pinnedRootfsPattern.MatchString(c.Python.RootfsImage)) {
+		return fmt.Errorf("python.rootfsImage requires image.repository and a digest-pinned OCI image reference")
+	}
+	if c.Checks.RoleARN != "" && !goServiceRoleARNPattern.MatchString(c.Checks.RoleARN) {
+		return fmt.Errorf("checks.roleArn %q must be an IAM role ARN", c.Checks.RoleARN)
+	}
+	return c.Image.validate()
+}
+
+func (c PythonServiceConfig) Render() error {
+	if err := c.validate(); err != nil {
+		return err
+	}
+	renderMap := templates.RenderMap{
+		templates.AllCommonTemplates:     {".github/renovate.json"},
+		templates.VorpalCommonTemplates:  vorpalCommonFiles(),
+		templates.PythonServiceTemplates: {".github/workflows/ci.yaml", "justfile", "Vorpal.toml", "src/vorpal.ts"},
+	}
+	if c.HasImage() {
+		renderMap[templates.ImagePublisherTemplates] = []string{".github/scripts/publish-image.sh"}
+		if len(c.Image.SmokeTest) > 0 {
+			renderMap[templates.ImagePublisherTemplates] = append(renderMap[templates.ImagePublisherTemplates], ".github/scripts/smoke-image.sh")
+		}
+	}
+	files, err := templates.RenderTemplates(renderMap, c)
+	if err != nil {
+		return err
+	}
+	if err := addVorpalBunScaffold(files, c, false); err != nil {
+		return err
+	}
+	if err := templates.WriteFiles(files); err != nil {
+		return err
+	}
+	return makeVorpalShellExecutable()
+}

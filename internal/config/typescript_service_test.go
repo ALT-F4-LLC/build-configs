@@ -583,17 +583,39 @@ func TestTypeScriptServicePublisherPushesAndMergesCapturedDigests(t *testing.T) 
 	const imageArtifact = "agentic-mcp-services-image"
 	const amdDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const armDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const finalDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	for name, body := range map[string]string{
 		"docker": `printf '%s\n' "$*" >> "$DOCKER_CALLS"
 [[ "$1 $2" == "buildx imagetools" ]]
 `,
-		"crane": `[[ "$1" == push ]]
-shift
-if [[ "$1" != --image-refs ]]; then
-  [[ "$MODE" == promote && "$2" == "$IMAGE:abcdef0" && "$(cat "$1")" == amd64 ]]
-  printf '%s\n' "$2" >> "$STUB_DIR/promoted"
-  exit 0
-fi
+		"crane": `case "$1" in
+  digest)
+    case "${MODE:-}" in
+      existing)
+        case "$2" in
+          "$IMAGE:abcdef0-amd64") echo ` + amdDigest + ` ;;
+          "$IMAGE:abcdef0-arm64") echo ` + armDigest + ` ;;
+          "$IMAGE:abcdef0") echo ` + finalDigest + ` ;;
+          *) exit 2 ;;
+        esac
+        ;;
+      denied) echo 'UNAUTHORIZED: authentication required' >&2; exit 1 ;;
+      *) echo 'MANIFEST_UNKNOWN: manifest unknown' >&2; exit 1 ;;
+    esac
+    exit 0
+    ;;
+  tag)
+    [[ "$MODE" == promote && "$2" == "$IMAGE@` + amdDigest + `" && "$3" == abcdef0 ]]
+    printf '%s\n' "$IMAGE:$3" >> "$STUB_DIR/promoted"
+    exit 0
+    ;;
+  push)
+    [[ "$MODE" != existing && "$MODE" != denied ]]
+    shift
+    ;;
+  *) exit 2 ;;
+esac
+[[ "$1" == --image-refs ]]
 [[ $# == 4 ]]
 arch=$(cat "$3")
 case "$arch" in
@@ -722,6 +744,19 @@ if [[ "$MODE" == fail ]]; then exit 42; fi
 		t.Fatalf("push touched the shared Docker daemon: %q, %v", got, err)
 	}
 
+	rerunTemp := t.TempDir()
+	if out, err := push("amd64", "existing", rerunTemp, "true"); err != nil ||
+		strings.Count(out, "leaving it unchanged") != 2 {
+		t.Fatalf("single-platform rerun did not preserve both tags: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(filepath.Join(rerunTemp, "digests", "amd64")) //nolint:gosec // reads a test output under t.TempDir
+	if err != nil || string(got) != finalDigest+"\n" {
+		t.Fatalf("single-platform rerun digest = %q, %v; want existing final tag digest %q", got, err, finalDigest)
+	}
+	if out, err := push("amd64", "denied", t.TempDir(), "false"); err == nil || !strings.Contains(out, "UNAUTHORIZED") {
+		t.Fatalf("push did not fail on registry lookup error: %v\n%s", err, out)
+	}
+
 	cmd := exec.Command("bash", script, "merge", registry, cfg.Image.Repository, digestDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
 	cmd.Env = baseEnv
 	if output, err := cmd.CombinedOutput(); err != nil {
@@ -734,6 +769,14 @@ if [[ "$MODE" == fail ]]; then exit 42; fi
 	image := registry + "/" + cfg.Image.Repository
 	if !strings.Contains(string(callLog), "imagetools create --tag "+image+":abcdef0 "+image+"@"+amdDigest+" "+image+"@"+armDigest+"\n") {
 		t.Errorf("merge did not use captured digests:\n%s", callLog)
+	}
+	rerun := exec.Command("bash", script, "merge", registry, cfg.Image.Repository, digestDir, "amd64", "arm64") //nolint:gosec // script and arguments are controlled by this test
+	rerun.Env = append(slices.Clone(baseEnv), "MODE=existing")
+	if out, err := rerun.CombinedOutput(); err != nil || !strings.Contains(string(out), "leaving it unchanged") {
+		t.Fatalf("multi-platform rerun did not preserve the index tag: %v\n%s", err, out)
+	}
+	if got, err := stubFiles.ReadFile("docker-calls"); err != nil || !slices.Equal(got, callLog) {
+		t.Fatalf("merge rerun called Docker again: %q, %v", got, err)
 	}
 
 	missingDir := filepath.Join(root, "missing-digests")

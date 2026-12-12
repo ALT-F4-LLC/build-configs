@@ -1,0 +1,20 @@
+name: example-worker
+template: python-service
+parameters:
+  github:
+    jobs:
+      vuln-scan:
+        runsOn: altf4llc
+      check:
+        runsOn: altf4llc
+  checks:
+    useMake: true
+    roleArn: arn:aws:iam::677459762413:role/check
+  python:
+    command: worker
+    module: worker
+    runtimeFiles: [worker.toml]
+    rootfsImage: docker.io/library/postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+  image:
+    repository: example/worker
+    roleArn: arn:aws:iam::677459762413:role/publish

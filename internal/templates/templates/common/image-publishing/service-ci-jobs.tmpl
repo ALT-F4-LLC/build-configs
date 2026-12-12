@@ -26,11 +26,14 @@ jobs:
           path: Vorpal.lock
           if-no-files-found: warn
           retention-days: 1
+{{- template "service-build-jobs" . -}}
+{{ end }}
+{{ define "service-build-jobs" -}}
 {{- if .HasImage }}
 {{- range .ImageTargets }}
 
   build-{{ .Arch }}:
-    if: {{ $.ForkGuardedIf "" }}
+    if: {{ $.BuildJobIf }}
     needs: [check]
     permissions:
       contents: read
@@ -91,7 +94,7 @@ jobs:
 {{- else }}
 
   build:
-    if: {{ .ForkGuardedIf "" }}
+    if: {{ .BuildJobIf }}
     needs: [check]
     permissions:
       contents: read

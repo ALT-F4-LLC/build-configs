@@ -24,6 +24,7 @@ var visibilityTemplates = []struct {
 	{TypeScriptFrontendName, ".github/workflows/ci.yaml"},
 	{TypeScriptServiceName, ".github/workflows/ci.yaml"},
 	{RustServiceName, ".github/workflows/ci.yaml"},
+	{PythonServiceName, ".github/workflows/ci.yaml"},
 }
 
 type visibilityStep struct {

@@ -40,7 +40,7 @@ func (c RustServiceConfig) PublishIf() string {
 	return "${{ " + rustServicePublishCondition + " }}"
 }
 
-func (c RustServiceConfig) PublishJobIf() string {
+func (c RustServiceConfig) PublishJobIf(_ string) string {
 	return c.ForkGuardedIf(rustServicePublishCondition)
 }
 

@@ -137,7 +137,7 @@ func (c TypeScriptServiceConfig) PublishIf() string {
 	return "${{ " + typeScriptServicePublishCondition + " }}"
 }
 
-func (c TypeScriptServiceConfig) PublishJobIf() string {
+func (c TypeScriptServiceConfig) PublishJobIf(_ string) string {
 	return c.ForkGuardedIf(typeScriptServicePublishCondition)
 }
 

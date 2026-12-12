@@ -874,6 +874,41 @@ The generated `cmd/vorpal/main.go` needs the Vorpal Go SDK at or after
 or later for a build that attaches the private module credential, as
 `go-lambda` does.
 
+### `python-service`
+
+`python-service` uses Vorpal 0.6.0 and uv to build a Python package with a
+runnable module under `src/`. Provide the application's `pyproject.toml`
+and committed `uv.lock`. Generation scaffolds the Bun files for the Vorpal
+build program on first use. Set `parameters.python.module` when the import
+name differs from the repository name with hyphens replaced by underscores.
+`parameters.python.command` overrides the executable name.
+
+The runtime build stages the project readme, declared license files, and
+standard setuptools configuration as package build inputs. Use
+`parameters.python.runtimeFiles` only for files the application reads at runtime.
+
+CI runs a full dependency audit on pull requests, then lint, secret scan,
+compile/import, pytest and the `pg`-marked migration tests against PostgreSQL
+18 via `PG_TEST_DSN`. The default recipes expect pip-audit, ruff, pyright,
+yamllint, pytest and pytest-xdist in the uv development dependency group.
+Set `parameters.checks.useMake: true` to call existing Makefile gates with
+these target names. `parameters.checks.roleArn` selects an existing role for
+the check jobs.
+
+Set `parameters.image.repository` and `parameters.image.roleArn` to use the
+shared ECR publisher. CI builds native amd64 and arm64 images and publishes
+their index under the short commit SHA on main pushes and the Git tag on
+tag pushes. Set `parameters.image.rootfs` for a Vorpal rootfs alias or
+`parameters.python.rootfsImage` for a digest-pinned OCI root filesystem that
+provides additional runtime libraries. Each root filesystem needs Bash and
+the core utilities used by the launcher. List root-level runtime files in
+`parameters.python.runtimeFiles` to install them next to `site-packages` in
+the runtime artifact.
+
+Vorpal 0.6.0 leaves image configuration empty. Run the image with an
+explicit command such as `/usr/local/bin/my-service` and supply environment
+variables and writable mounts in the container runtime.
+
 ### `rust-service`
 
 `rust-service` builds one root Cargo package with Vorpal 0.6.0. Provide

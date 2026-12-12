@@ -388,6 +388,17 @@ func (c Config) GetTemplater() (Templater, error) {
 		}
 		return tpl, nil
 
+	case PythonServiceName:
+		tpl := NewPythonServiceConfig(c)
+		b, err := json.Marshal(c.Parameters)
+		if err != nil {
+			return tpl, err
+		}
+		if err := json.Unmarshal(b, &tpl); err != nil {
+			return tpl, err
+		}
+		return tpl, nil
+
 	case "go-library":
 		if Debug {
 			fmt.Println("loading go-library templater")
