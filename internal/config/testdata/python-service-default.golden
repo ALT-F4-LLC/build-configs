@@ -77,7 +77,7 @@ exec "$environment_path/bin/activate" bash -e "$1"
 
 name: ci
 
-on:
+"on":
   pull_request:
   push:
     branches: [main]
