@@ -69,7 +69,7 @@ func (c PythonServiceConfig) CheckSetupSteps(job string, indent int) string {
 	}
 	runner := c.RunnerForJob(job)
 	if runner != PrivateRunner && !runnerUsesPodIdentity(runner) {
-		return vorpalSetupStep(indent, c.Checks.RoleARN, false)
+		return vorpalSetupStep(indent, c.Checks.RoleARN, runner)
 	}
 	pad := strings.Repeat(" ", indent)
 	role := fmt.Sprintf("%s- uses: %s\n%s  with:\n%s    audience: sts.amazonaws.com\n%s    aws-region: %s\n%s    role-to-assume: %s\n",

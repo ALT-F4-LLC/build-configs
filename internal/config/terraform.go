@@ -247,7 +247,7 @@ func (c TerraformConfig) NeedsVorpalOIDCForJob(job string) bool {
 
 func (c TerraformConfig) VorpalSetupStepForJob(job string, indent int, conditions ...string) string {
 	runner := c.RunnerForJob(job)
-	return vorpalSetupStep(indent, c.VorpalRoleARN(), runnerUsesPodIdentity(runner), conditions...)
+	return vorpalSetupStep(indent, c.VorpalRoleARN(), runner, conditions...)
 }
 
 func NewTerraformConfigRole(name string) TerraformConfigRole {
