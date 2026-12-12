@@ -354,6 +354,10 @@ package-metadata refresh options together.
 - `plan.steps` and `apply.steps` add named `run` steps after checkout and the
   AWS identity check, before Terraform initialization. Each step uses the
   Vorpal shell and may set its own `env`.
+- `postPlanSteps` adds named `run` steps to the plan job. They use the Vorpal
+  shell and may set their own `env`. They run in order after a successful plan
+  saves `terraform.tfplan`, before the PR summary and plan artifact. A failed
+  step fails the plan job.
 - `planArtifact.if` adds a GitHub Actions condition to the plan artifact upload,
   such as `github.ref == 'refs/heads/main'`. `planArtifact.retentionDays` sets the
   `actions/upload-artifact` retention period; it must be 1–90 days and is subject

@@ -257,6 +257,58 @@ func TestTerraformWorkflowMergesJobEnvAndRendersCustomSteps(t *testing.T) {
 	}
 }
 
+func TestTerraformPostPlanSteps(t *testing.T) {
+	for _, serializePlans := range []bool{false, true} {
+		t.Run("serializePlans="+strconv.FormatBool(serializePlans), func(t *testing.T) {
+			jobs := terraformPlanRender(t, map[string]any{
+				"github": map[string]any{
+					"serializePlans": serializePlans,
+					"postPlanSteps": []map[string]any{
+						{"name": "Guard: no destroys", "run": "just no-destroy"},
+						{
+							"name": "Inspect saved plan",
+							"run":  "just inspect-plan",
+							"env":  map[string]string{"PLAN_FILE": "terraform.tfplan"},
+						},
+					},
+				},
+			})
+
+			planCommand := terraformPlanRun
+			if serializePlans {
+				planCommand = "just plan"
+			}
+			plan := jobs["plan"]
+			planIndex, _ := terraformPlanFindStep(plan, func(s terraformPlanStep) bool { return s.Run == planCommand })
+			summaryIndex, _ := terraformPlanFindStep(plan, func(s terraformPlanStep) bool { return s.ID == "render-plan-summary" })
+			if planIndex < 0 || summaryIndex != planIndex+3 {
+				t.Fatalf("plan and summary positions = (%d, %d), want two steps between them", planIndex, summaryIndex)
+			}
+			steps := plan.Steps[planIndex+1 : summaryIndex]
+			for _, step := range steps {
+				if step.If != terraformPlanChecksPassed || step.Shell != "bash .github/vorpal-shell.sh {0}" {
+					t.Errorf("post-plan step %q must require successful checks and use the Vorpal shell: %+v", step.Name, step)
+				}
+			}
+			if steps[0].Name != "Guard: no destroys" || steps[0].Run != "just no-destroy" {
+				t.Errorf("first post-plan step = %+v, want the destroy guard", steps[0])
+			}
+			if steps[1].Name != "Inspect saved plan" || steps[1].Run != "just inspect-plan" || steps[1].Env["PLAN_FILE"] != "terraform.tfplan" {
+				t.Errorf("second post-plan step = %+v, want the inspector and its environment", steps[1])
+			}
+			artifactIndex, _ := terraformPlanFindStep(plan, func(s terraformPlanStep) bool { return s.With["name"] == "tf-plan" })
+			if artifactIndex <= summaryIndex {
+				t.Errorf("plan artifact position = %d, want after the post-plan steps and summary", artifactIndex)
+			}
+			for _, step := range jobs["apply"].Steps {
+				if step.Run == "just no-destroy" || step.Run == "just inspect-plan" {
+					t.Errorf("apply job includes post-plan step %q", step.Name)
+				}
+			}
+		})
+	}
+}
+
 func TestTerraformJobAndStepEnvValuesRoundTripAsSafeStrings(t *testing.T) {
 	jobValues := map[string]any{
 		"BOOLEAN":   "true",
