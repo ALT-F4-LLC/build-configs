@@ -74,12 +74,20 @@ chmod 0755 "$VORPAL_OUTPUT/bin/{{ .Python.Command }}"`,
 async function buildRootfs(context: ConfigContext, system: string): Promise<string> {
   const platform = system === "x86_64-linux" ? "linux/amd64" : "linux/arm64";
   const crane = await context.fetchArtifactAlias("crane:0.22.1");
+  const jq = await context.fetchArtifactAlias("jq:1.8.1");
   const rootfsImage = {{ .JSString .Python.RootfsImage }};
   const step = await shell(
     context,
-    [crane],
+    [crane, jq],
     [],
-    `"${getEnvKey(crane)}/bin/crane" export --platform "${platform}" "${rootfsImage}" "$VORPAL_WORKSPACE/rootfs.tar"
+    `set -o pipefail
+crane="${getEnvKey(crane)}/bin/crane"
+if ! "$crane" config --platform "${platform}" "${rootfsImage}" |
+    "${getEnvKey(jq)}/bin/jq" -e --arg platform "${platform}" '.os + "/" + .architecture == $platform' >/dev/null; then
+  printf 'Root filesystem %s does not match the requested platform %s\\n' "${rootfsImage}" "${platform}" >&2
+  exit 1
+fi
+"$crane" export --platform "${platform}" "${rootfsImage}" "$VORPAL_WORKSPACE/rootfs.tar"
 tar --extract --no-same-owner --file="$VORPAL_WORKSPACE/rootfs.tar" --directory="$VORPAL_OUTPUT"`,
     [],
   );
