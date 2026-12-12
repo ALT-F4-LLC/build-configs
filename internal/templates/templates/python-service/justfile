@@ -37,9 +37,44 @@ lint: sync
     uv run --no-sync ruff check .
     uv run --no-sync pyright
     uv run --no-sync yamllint --strict .
+{{- if .Checks.DetectSecretsBaseline }}
+
+secret-scan: sync
+    #!/usr/bin/env bash
+    set -euo pipefail
+    gitleaks_status=0
+    gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD . || gitleaks_status=$?
+
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    git ls-files -z --cached --others --exclude-standard -- . ':(top,exclude).secrets.baseline' > "$scratch/files"
+    if [[ ! -s "$scratch/files" ]]; then
+        echo "secret-scan: no files found to scan" >&2
+        exit 1
+    fi
+    jq -e 'type == "object" and (.results | type == "object")' .secrets.baseline > /dev/null
+    xargs -0 bash -c '
+        scratch=$1
+        shift
+        report=$(mktemp "$scratch/report.XXXXXX") || exit 1
+        uv run --no-sync detect-secrets scan -- "$@" > "$report"
+    ' _ "$scratch" < "$scratch/files"
+    count=$(jq -s --slurpfile baseline .secrets.baseline '
+        def findings:
+            .results | to_entries[] | .key as $file |
+            .value[] | {file: $file, type, hash: .hashed_secret};
+        ([.[] | findings] | unique) - ([$baseline[0] | findings] | unique) | length
+    ' "$scratch"/report.*)
+    if [[ "$count" != 0 ]]; then
+        echo "secret-scan: $count new detect-secrets finding(s) outside .secrets.baseline" >&2
+        exit 1
+    fi
+    exit "$gitleaks_status"
+{{- else }}
 
 secret-scan:
     gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD .
+{{- end }}
 
 compile: sync
     uv run --no-sync python -m compileall -q src
@@ -49,7 +84,7 @@ test: sync
     uv run --no-sync pytest
 
 test-migrate: sync
-    uv run --no-sync pytest -m pg -v -n 0 || test "$?" -eq 5
+    uv run --no-sync pytest -m pg -v -n 0{{ if not .Checks.RequireMigrationTests }} || test "$?" -eq 5{{ end }}
 {{- end }}
 
 package-all:
