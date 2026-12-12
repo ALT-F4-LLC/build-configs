@@ -13,14 +13,15 @@ const TerraformName = "terraform"
 
 // GitHubConfig holds Terraform workflow options. RunsOn overrides the runner
 // the repository's visibility picks; Plan and Apply add job-specific settings,
-// PlanArtifact configures the plan upload, and SerializePlans places every plan
-// in the shared tf-lock group.
+// PostPlanSteps run after the plan is saved, PlanArtifact configures the plan
+// upload, and SerializePlans places every plan in the shared tf-lock group.
 type GitHubConfig struct {
 	GitHubRunnerConfig
 	AppToken              bool                     `json:"appToken,omitempty" yaml:"appToken,omitempty"`
 	PrivateModules        []string                 `json:"privateModules,omitempty" yaml:"privateModules,omitempty"`
 	Env                   map[string]string        `json:"env,omitempty" yaml:"env,omitempty"`
 	Plan                  GitHubJobConfig          `json:"plan,omitempty" yaml:"plan,omitempty"`
+	PostPlanSteps         []GitHubRunStep          `json:"postPlanSteps,omitempty" yaml:"postPlanSteps,omitempty"`
 	Apply                 GitHubJobConfig          `json:"apply,omitempty" yaml:"apply,omitempty"`
 	PlanArtifact          GitHubPlanArtifactConfig `json:"planArtifact,omitempty" yaml:"planArtifact,omitempty"`
 	SerializePlans        bool                     `json:"serializePlans,omitempty" yaml:"serializePlans,omitempty"`

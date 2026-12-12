@@ -153,6 +153,18 @@ jobs:
     - run: {{ .PlanCommand }}
       if: {{ $checksPassed }}
       shell: bash .github/vorpal-shell.sh {0}
+{{- range .GitHub.PostPlanSteps }}
+    - name: {{ $.YAMLQuote .Name }}
+      if: {{ $checksPassed }}
+      run: {{ $.YAMLQuote .Run }}
+      shell: bash .github/vorpal-shell.sh {0}
+      {{- if .Env }}
+      env:
+      {{- range $key, $value := .Env }}
+        {{ $key }}: {{ $.YAMLQuote $value }}
+      {{- end }}
+      {{- end }}
+{{- end }}
     - if: github.event_name == 'pull_request' && {{ $checksPassed }}
       id: render-plan-summary
       name: Render plan summary
