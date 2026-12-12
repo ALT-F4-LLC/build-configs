@@ -532,6 +532,7 @@ async function buildRuntime(context: ConfigContext, cpython: string, system: str
       "pyproject.toml",
       "src",
       "uv.lock",
+      "uv.toml",
       "setup.cfg",
       "setup.py",
       "MANIFEST.in",
@@ -605,3 +606,5 @@ void main();
   },
   "include": ["src"]
 }
+-- out/uv.toml --
+resolution = "lowest-direct"

@@ -927,6 +927,7 @@ async function buildRuntime(context: ConfigContext, cpython: string, system: str
       "src",
       "uv.lock",
       "worker.toml",
+      "uv.toml",
       "setup.cfg",
       "setup.py",
       "MANIFEST.in",

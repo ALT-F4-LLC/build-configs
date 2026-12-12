@@ -63,6 +63,7 @@ async function buildRuntime(context: ConfigContext, cpython: string, system: str
 {{- range .SourceIncludes }}
       {{ $.JSString . }},
 {{- end }}
+      "uv.toml",
       "setup.cfg",
       "setup.py",
       "MANIFEST.in",
