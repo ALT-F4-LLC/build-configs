@@ -28,7 +28,7 @@ test-migrate:
 {{- else }}
 
 sync:
-    uv sync --frozen
+    uv sync --locked
 
 vuln-scan: sync
     uv run --no-sync pip-audit --vulnerability-service pypi

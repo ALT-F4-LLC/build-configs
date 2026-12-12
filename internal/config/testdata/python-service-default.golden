@@ -409,7 +409,7 @@ check: lint secret-scan compile test test-migrate
 alias build := compile
 
 sync:
-    uv sync --frozen
+    uv sync --locked
 
 vuln-scan: sync
     uv run --no-sync pip-audit --vulnerability-service pypi
@@ -492,7 +492,7 @@ async function buildRuntime(context: ConfigContext, cpython: string, system: str
       "UV_CACHE_DIR=$VORPAL_WORKSPACE/uv/cache",
     ],
     `cd "./source/${runtimeArtifact}"
-"${getEnvKey(uv)}/bin/uv" sync --python "${getEnvKey(cpython)}/bin/python3" --frozen --no-dev --no-editable
+"${getEnvKey(uv)}/bin/uv" sync --python "${getEnvKey(cpython)}/bin/python3" --locked --no-dev --no-editable
 mkdir -p "$VORPAL_OUTPUT/bin"
 cp -a .venv/lib "$VORPAL_OUTPUT/"
 cat > "$VORPAL_OUTPUT/bin/example-worker" <<'LAUNCHER'
