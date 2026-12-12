@@ -471,7 +471,7 @@ test "$#" -eq 4 && test "$1" = plan && test "$2" = -out &&
   test "$3" = terraform.tfplan && test "$4" = -detailed-exitcode || exit 99
 exit "$MOCK_TERRAFORM_EXIT"
 `
-	if err := os.WriteFile(filepath.Join(bin, "terraform"), []byte(fakeTerraform), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "terraform"), []byte(fakeTerraform), 0o700); err != nil { //nolint:gosec // the test-local Terraform stub must be executable
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
