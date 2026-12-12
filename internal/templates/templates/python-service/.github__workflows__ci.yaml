@@ -18,11 +18,7 @@ name: ci
 
 jobs:
   vuln-scan:
-{{- if .Checks.UseMake }}
-    if: github.event_name == 'pull_request'
-{{- else }}
     if: {{ .ForkGuardedIf "github.event_name == 'pull_request'" }}
-{{- end }}
     runs-on: {{ .RunnerForJob "vuln-scan" }}
     permissions:
       contents: read
