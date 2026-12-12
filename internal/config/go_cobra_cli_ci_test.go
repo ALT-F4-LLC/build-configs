@@ -174,9 +174,6 @@ exec "$environment_path/bin/activate" bash -e "$1"
 		t.Errorf("workflow triggers = %+v, want default PR events for any branch and pushes to main", wf.On)
 	}
 	check := wf.Jobs["check"]
-	if check.TimeoutMinutes == nil || *check.TimeoutMinutes != 30 || wf.Jobs["build"].TimeoutMinutes != nil {
-		t.Error("want a 30-minute timeout on the check job only")
-	}
 	fast := goCobraCliWorkflowStep{Run: "make check-fast", Shell: goCobraCliStepShell}
 	full := goCobraCliWorkflowStep{
 		If:    "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
@@ -197,6 +194,9 @@ exec "$environment_path/bin/activate" bash -e "$1"
 		t.Fatal(err)
 	}
 	for _, name := range []string{"check", "build"} {
+		if timeout := wf.Jobs[name].TimeoutMinutes; timeout == nil || *timeout != 30 {
+			t.Errorf("job %s should have a 30-minute timeout", name)
+		}
 		job := setup.Jobs[name]
 		if job.RunsOn != PrivateKubernetesRunner || job.If != "${{ "+goCobraCliForkGuard+" }}" {
 			t.Errorf("job %s runner and guard = %q, %q", name, job.RunsOn, job.If)
@@ -243,8 +243,14 @@ func TestGoCobraCliCIOptionsWorkIndependently(t *testing.T) {
 			if !ok || pr.Branches != nil || pr.Types != nil {
 				t.Errorf("pull request trigger = %+v (present: %t), want default PR events for any branch", pr, ok)
 			}
-			if check.TimeoutMinutes == nil && tc.timeout != 0 || check.TimeoutMinutes != nil && *check.TimeoutMinutes != tc.timeout {
-				t.Errorf("unexpected check timeout for %s, want %d (0 means omitted)", tc.key, tc.timeout)
+			for _, name := range []string{"check", "build"} {
+				got := wf.Jobs[name].TimeoutMinutes
+				if tc.timeout == 0 && got != nil {
+					t.Errorf("job %s timeout = %d, want it omitted", name, *got)
+				}
+				if tc.timeout != 0 && (got == nil || *got != tc.timeout) {
+					t.Errorf("job %s should have a %d-minute timeout", name, tc.timeout)
+				}
 			}
 			if !slices.Contains(check.Steps, goCobraCliWorkflowStep{Run: tc.primary, Shell: goCobraCliStepShell}) {
 				t.Errorf("missing primary check %q", tc.primary)
