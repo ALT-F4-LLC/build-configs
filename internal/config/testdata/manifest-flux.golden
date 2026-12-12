@@ -232,3 +232,42 @@ jobs:
       - run: ${DEV} just build
 
       - run: ${DEV} just test
+  helm-render:
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: altf4llc-k8s
+    steps:
+      - name: Install GitHub CLI
+        run: |
+          set -euo pipefail
+          archive="gh_${GH_CLI_VERSION}_linux_amd64.tar.gz"
+          directory="gh_${GH_CLI_VERSION}_linux_amd64"
+          curl --fail --location --silent --show-error \
+            "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}" \
+            --output "$RUNNER_TEMP/$archive"
+          printf '%s  %s\n' "$GH_CLI_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check -
+          tar --extract --gzip --file "$RUNNER_TEMP/$archive" \
+            --directory "$RUNNER_TEMP" "$directory/bin/gh"
+          echo "$RUNNER_TEMP/$directory/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/$directory/bin/gh" --version
+
+      - name: Set up Vorpal with S3 registry
+        uses: ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920
+        with:
+          version: "0.6.0"
+          registry-backend: s3
+          registry-backend-s3-bucket: altf4llc-vorpal-registry
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          audience: sts.amazonaws.com
+          aws-region: us-west-2
+          role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-manifest-flux
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check committed Helm renders
+        run: bash ./script/check_helm_render.sh
