@@ -481,6 +481,7 @@ print("example worker")
 // out of generation.
 
 import { isAbsolute, join, normalize } from "node:path";
+import { file, Glob, TOML } from "bun";
 import {
   Artifact,
   ArtifactSource,
@@ -511,7 +512,7 @@ function metadataPath(path: string): string {
 }
 
 async function buildMetadataFiles(root: string): Promise<string[]> {
-  const manifest = Bun.TOML.parse(await Bun.file(join(root, "pyproject.toml")).text()) as {
+  const manifest = TOML.parse(await file(join(root, "pyproject.toml")).text()) as {
     project?: ProjectMetadata;
   };
   const project = manifest.project;
@@ -519,7 +520,7 @@ async function buildMetadataFiles(root: string): Promise<string[]> {
   const license = typeof project?.license === "object" ? project.license.file : undefined;
   const files = [readme, license].filter((path): path is string => path !== undefined).map(metadataPath);
   for (const pattern of project?.["license-files"] ?? []) {
-    files.push(...new Bun.Glob(metadataPath(pattern)).scanSync({ cwd: root, dot: true }));
+    files.push(...new Glob(metadataPath(pattern)).scanSync({ cwd: root, dot: true }));
   }
   return [...new Set(files)].sort();
 }
