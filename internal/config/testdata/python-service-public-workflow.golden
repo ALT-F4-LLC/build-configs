@@ -8,7 +8,7 @@
 
 name: ci
 
-on:
+"on":
   pull_request:
   push:
     branches: [main]
@@ -112,6 +112,8 @@ jobs:
           version: 0.6.0
 
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - run: just lint
         shell: bash .github/vorpal-shell.sh {0}
       - run: just secret-scan
