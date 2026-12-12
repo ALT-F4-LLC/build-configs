@@ -257,6 +257,58 @@ func TestTerraformWorkflowMergesJobEnvAndRendersCustomSteps(t *testing.T) {
 	}
 }
 
+func TestTerraformPostPlanSteps(t *testing.T) {
+	for _, serializePlans := range []bool{false, true} {
+		t.Run("serializePlans="+strconv.FormatBool(serializePlans), func(t *testing.T) {
+			jobs := terraformPlanRender(t, map[string]any{
+				"github": map[string]any{
+					"serializePlans": serializePlans,
+					"postPlanSteps": []map[string]any{
+						{"name": "Guard: no destroys", "run": "just no-destroy"},
+						{
+							"name": "Inspect saved plan",
+							"run":  "just inspect-plan",
+							"env":  map[string]string{"PLAN_FILE": "terraform.tfplan"},
+						},
+					},
+				},
+			})
+
+			planCommand := terraformPlanRun
+			if serializePlans {
+				planCommand = "just plan"
+			}
+			plan := jobs["plan"]
+			planIndex, _ := terraformPlanFindStep(plan, func(s terraformPlanStep) bool { return s.Run == planCommand })
+			summaryIndex, _ := terraformPlanFindStep(plan, func(s terraformPlanStep) bool { return s.ID == "render-plan-summary" })
+			if planIndex < 0 || summaryIndex != planIndex+3 {
+				t.Fatalf("plan and summary positions = (%d, %d), want two steps between them", planIndex, summaryIndex)
+			}
+			steps := plan.Steps[planIndex+1 : summaryIndex]
+			for _, step := range steps {
+				if step.If != terraformPlanChecksPassed || step.Shell != "bash .github/vorpal-shell.sh {0}" {
+					t.Errorf("post-plan step %q must require successful checks and use the Vorpal shell: %+v", step.Name, step)
+				}
+			}
+			if steps[0].Name != "Guard: no destroys" || steps[0].Run != "just no-destroy" {
+				t.Errorf("first post-plan step = %+v, want the destroy guard", steps[0])
+			}
+			if steps[1].Name != "Inspect saved plan" || steps[1].Run != "just inspect-plan" || steps[1].Env["PLAN_FILE"] != "terraform.tfplan" {
+				t.Errorf("second post-plan step = %+v, want the inspector and its environment", steps[1])
+			}
+			artifactIndex, _ := terraformPlanFindStep(plan, func(s terraformPlanStep) bool { return s.With["name"] == "tf-plan" })
+			if artifactIndex <= summaryIndex {
+				t.Errorf("plan artifact position = %d, want after the post-plan steps and summary", artifactIndex)
+			}
+			for _, step := range jobs["apply"].Steps {
+				if step.Run == "just no-destroy" || step.Run == "just inspect-plan" {
+					t.Errorf("apply job includes post-plan step %q", step.Name)
+				}
+			}
+		})
+	}
+}
+
 func TestTerraformJobAndStepEnvValuesRoundTripAsSafeStrings(t *testing.T) {
 	jobValues := map[string]any{
 		"BOOLEAN":   "true",
@@ -413,6 +465,78 @@ func TestTerraformPlanSkipsStateLockOnPullRequestsOnly(t *testing.T) {
 	})
 	if apply.Run != "just apply" {
 		t.Errorf("apply step run = %q, want just apply (the apply always locks)", apply.Run)
+	}
+}
+
+func TestTerraformScheduledPlanOnly(t *testing.T) {
+	const schedule = "17 6 1 * *"
+	const driftFlag = " ${{ github.event_name == 'schedule' && '-detailed-exitcode' || '' }}"
+	for _, tc := range []struct {
+		name           string
+		serializePlans bool
+		wantPlan       string
+		wantGroup      string
+	}{
+		{"separate PR plans", false, terraformPlanRun + driftFlag, terraformPlanGroup},
+		{"serialized plans", true, "just plan" + driftFlag, "tf-lock"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			jobs := terraformPlanRender(t, map[string]any{
+				"schedule":         schedule,
+				"schedulePlanOnly": true,
+				"github":           map[string]any{"serializePlans": tc.serializePlans},
+			})
+
+			workflow := terraformVorpalReadFile(t, terraformCIWorkflowPath)
+			if !strings.Contains(workflow, "  schedule:\n    - cron: \""+schedule+"\"\n  workflow_dispatch:\n") {
+				t.Error("expected the configured schedule and the existing manual dispatch trigger")
+			}
+			_, plan := terraformPlanFindStep(jobs["plan"], func(step terraformPlanStep) bool {
+				return strings.HasPrefix(step.Run, "just plan")
+			})
+			if plan.Run != tc.wantPlan {
+				t.Errorf("plan command = %q, want %q", plan.Run, tc.wantPlan)
+			}
+			if plan.If != terraformPlanChecksPassed || plan.Shell != terraformCIVorpalShell {
+				t.Errorf("plan must keep the check condition and Vorpal shell: %+v", plan)
+			}
+			if got := jobs["plan"].Concurrency.Group; got != tc.wantGroup {
+				t.Errorf("plan concurrency group = %q, want %q", got, tc.wantGroup)
+			}
+			wantApply := "${{ (" + terraformCIForkGuard + ") && (github.ref == 'refs/heads/main') && github.event_name != 'schedule' }}"
+			if got := jobs["apply"].If; got != wantApply {
+				t.Errorf("apply condition = %q, want %q", got, wantApply)
+			}
+		})
+	}
+}
+
+func TestTerraformDetailedPlanExitCodes(t *testing.T) {
+	just, err := exec.LookPath("just")
+	if err != nil {
+		t.Skip("just is not installed")
+	}
+	terraformVorpalRender(t, map[string]any{"schedulePlanOnly": true, "schedule": "17 6 1 * *"})
+	bin := t.TempDir()
+	fakeTerraform := `#!/bin/sh
+test "$#" -eq 4 && test "$1" = plan && test "$2" = -out &&
+  test "$3" = terraform.tfplan && test "$4" = -detailed-exitcode || exit 99
+exit "$MOCK_TERRAFORM_EXIT"
+`
+	if err := os.WriteFile(filepath.Join(bin, "terraform"), []byte(fakeTerraform), 0o700); err != nil { //nolint:gosec // the test-local Terraform stub must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	for _, code := range []int{0, 1, 2} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			t.Setenv("MOCK_TERRAFORM_EXIT", strconv.Itoa(code))
+			cmd := exec.Command(just, "plan", "-detailed-exitcode")
+			output, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code {
+				t.Fatalf("want exit code %d, got %v\n%s", code, err, output)
+			}
+		})
 	}
 }
 

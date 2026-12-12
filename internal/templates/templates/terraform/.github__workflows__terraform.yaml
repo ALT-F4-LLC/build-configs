@@ -153,6 +153,18 @@ jobs:
     - run: {{ .PlanCommand }}
       if: {{ $checksPassed }}
       shell: bash .github/vorpal-shell.sh {0}
+{{- range .GitHub.PostPlanSteps }}
+    - name: {{ $.YAMLQuote .Name }}
+      if: {{ $checksPassed }}
+      run: {{ $.YAMLQuote .Run }}
+      shell: bash .github/vorpal-shell.sh {0}
+      {{- if .Env }}
+      env:
+      {{- range $key, $value := .Env }}
+        {{ $key }}: {{ $.YAMLQuote $value }}
+      {{- end }}
+      {{- end }}
+{{- end }}
     - if: github.event_name == 'pull_request' && {{ $checksPassed }}
       id: render-plan-summary
       name: Render plan summary
@@ -342,7 +354,7 @@ jobs:
       {{ $key }}: {{ if $.GitHub.Apply.HasEnvOverride $key }}{{ $.YAMLQuote $value }}{{ else }}{{ $value }}{{ end }}
     {{- end }}
     {{- end }}
-    if: ${{"{{"}} (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main') {{"}}"}}
+    if: ${{"{{"}} (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main'){{ if .SchedulePlanOnly }} && github.event_name != 'schedule'{{ end }} {{"}}"}}
     needs: plan
     permissions:
       contents: read

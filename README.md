@@ -354,6 +354,10 @@ package-metadata refresh options together.
 - `plan.steps` and `apply.steps` add named `run` steps after checkout and the
   AWS identity check, before Terraform initialization. Each step uses the
   Vorpal shell and may set its own `env`.
+- `postPlanSteps` adds named `run` steps to the plan job. They use the Vorpal
+  shell and may set their own `env`. They run in order after a successful plan
+  saves `terraform.tfplan`, before the PR summary and plan artifact. A failed
+  step fails the plan job.
 - `planArtifact.if` adds a GitHub Actions condition to the plan artifact upload,
   such as `github.ref == 'refs/heads/main'`. `planArtifact.retentionDays` sets the
   `actions/upload-artifact` retention period; it must be 1–90 days and is subject
@@ -396,6 +400,12 @@ roles; otherwise they default to `altf4llc-gha-<name>-plan` and
 for both role assumptions and defaults to `us-west-2`.
 `parameters.vorpal.tools` adds artifact aliases to the default development
 tools, such as `terraform-docs:0.20.0`.
+
+`parameters.schedule` sets a GitHub Actions cron schedule. Set
+`parameters.schedulePlanOnly: true` to skip apply for scheduled runs.
+The scheduled plan uses `-detailed-exitcode`, so changes fail the plan job
+and an empty plan passes. Scheduled plans still use the `tf-lock` concurrency
+group and keep the Terraform state lock.
 
 The plan job takes a concurrency group per pull request, `tf-plan-<number>`,
 and runs `just plan -lock=false` on pull requests, so a pull request's plan
