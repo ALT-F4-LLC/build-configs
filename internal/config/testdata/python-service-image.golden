@@ -916,14 +916,16 @@ cp -a .venv/lib "$VORPAL_OUTPUT/"
 site_packages=("$VORPAL_OUTPUT"/lib/python*/site-packages)
 test -d "\${site_packages[0]}"
 install -m 0644 'worker.toml' "\${site_packages[0]%/*}/"
-cat > "$VORPAL_OUTPUT/bin/worker" <<'LAUNCHER'
+{
+cat <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
 bin="$(dirname "$(readlink -f "$0")")"
 site_packages=("$bin"/../lib/python*/site-packages)
 export PYTHONPATH="\${site_packages[0]}"
-exec python3 -m worker "$@"
 LAUNCHER
+printf 'exec "%s" -m worker "$@"\\n' "${getEnvKey(cpython)}/bin/python3"
+} > "$VORPAL_OUTPUT/bin/worker"
 chmod 0755 "$VORPAL_OUTPUT/bin/worker"`,
     [],
   );

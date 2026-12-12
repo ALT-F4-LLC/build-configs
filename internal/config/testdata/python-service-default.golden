@@ -495,14 +495,16 @@ async function buildRuntime(context: ConfigContext, cpython: string, system: str
 "${getEnvKey(uv)}/bin/uv" sync --python "${getEnvKey(cpython)}/bin/python3" --locked --no-dev --no-editable
 mkdir -p "$VORPAL_OUTPUT/bin"
 cp -a .venv/lib "$VORPAL_OUTPUT/"
-cat > "$VORPAL_OUTPUT/bin/example-worker" <<'LAUNCHER'
+{
+cat <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
 bin="$(dirname "$(readlink -f "$0")")"
 site_packages=("$bin"/../lib/python*/site-packages)
 export PYTHONPATH="\${site_packages[0]}"
-exec python3 -m example_worker "$@"
 LAUNCHER
+printf 'exec "%s" -m example_worker "$@"\\n' "${getEnvKey(cpython)}/bin/python3"
+} > "$VORPAL_OUTPUT/bin/example-worker"
 chmod 0755 "$VORPAL_OUTPUT/bin/example-worker"`,
     [],
   );

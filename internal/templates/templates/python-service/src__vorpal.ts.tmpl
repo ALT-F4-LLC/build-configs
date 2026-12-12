@@ -56,14 +56,16 @@ test -d "\${site_packages[0]}"
 install -m 0644 {{ $.ShellQuotedPath . }} "\${site_packages[0]%/*}/"
 {{- end }}
 {{- end }}
-cat > "$VORPAL_OUTPUT/bin/{{ .Python.Command }}" <<'LAUNCHER'
+{
+cat <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
 bin="$(dirname "$(readlink -f "$0")")"
 site_packages=("$bin"/../lib/python*/site-packages)
 export PYTHONPATH="\${site_packages[0]}"
-exec python3 -m {{ .Python.Module }} "$@"
 LAUNCHER
+printf 'exec "%s" -m {{ .Python.Module }} "$@"\\n' "${getEnvKey(cpython)}/bin/python3"
+} > "$VORPAL_OUTPUT/bin/{{ .Python.Command }}"
 chmod 0755 "$VORPAL_OUTPUT/bin/{{ .Python.Command }}"`,
     [],
   );
