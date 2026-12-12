@@ -133,6 +133,33 @@ func (c servicePublishingConfig) ForkGuardedIf(condition string) string {
 	return GoLambdaConfig{}.ForkGuardedIf(condition)
 }
 
+func (c servicePublishingConfig) BuildJobIf() string {
+	return c.ForkGuardedIf("")
+}
+
+// SuccessfulNeeds requires direct prerequisites to pass. An explicit status
+// check keeps GitHub from applying its implicit success() to skipped ancestors.
+func (c servicePublishingConfig) SuccessfulNeeds(jobs ...string) string {
+	conditions := []string{"!cancelled()"}
+	for _, job := range jobs {
+		conditions = append(conditions, "needs."+job+".result == 'success'")
+	}
+	return strings.Join(conditions, " && ")
+}
+
+func (c servicePublishingConfig) PushJobs() []string {
+	targets := c.ImageTargets()
+	jobs := make([]string, 0, len(targets))
+	for _, target := range targets {
+		jobs = append(jobs, target.PushJob)
+	}
+	return jobs
+}
+
+func (c servicePublishingConfig) SuccessfulPushJobs() string {
+	return c.SuccessfulNeeds(c.PushJobs()...)
+}
+
 func (c serviceImageConfig) validate() error {
 	if !goServiceAliasPattern.MatchString(c.Rootfs) {
 		return fmt.Errorf("image.rootfs %q must be a Vorpal alias of the form <name>:<version>", c.Rootfs)

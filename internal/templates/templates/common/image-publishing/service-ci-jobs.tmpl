@@ -33,7 +33,7 @@ jobs:
 {{- range .ImageTargets }}
 
   build-{{ .Arch }}:
-    if: {{ $.ForkGuardedIf "" }}
+    if: {{ $.BuildJobIf }}
     needs: [check]
     permissions:
       contents: read
@@ -94,7 +94,7 @@ jobs:
 {{- else }}
 
   build:
-    if: {{ .ForkGuardedIf "" }}
+    if: {{ .BuildJobIf }}
     needs: [check]
     permissions:
       contents: read

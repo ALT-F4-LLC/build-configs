@@ -6,7 +6,7 @@
 {{- range .ImageTargets }}
 
   push-{{ .Arch }}:
-    if: {{ $.PublishJobIf }}
+    if: {{ $.PublishJobIf ($.SuccessfulNeeds .BuildJob) }}
 {{- if $.Image.GithubEnvironment }}
     environment: "{{ $.Image.GithubEnvironment }}"
 {{- end }}
@@ -63,13 +63,13 @@
 {{- if .HasMultipleImageTargets }}
 
   merge:
-    if: {{ .PublishJobIf }}
+    if: {{ .PublishJobIf .SuccessfulPushJobs }}
 {{- if .Image.GithubEnvironment }}
     environment: "{{ .Image.GithubEnvironment }}"
 {{- end }}
     needs:
-{{- range .ImageTargets }}
-      - {{ .PushJob }}
+{{- range .PushJobs }}
+      - {{ . }}
 {{- end }}
     permissions:
       contents: read
@@ -131,13 +131,17 @@
 {{- if .Image.SmokeTest }}
 {{- range .ImageTargets }}
 {{ $smokeJob := printf "smoke-%s" .Arch }}
+{{- $prerequisite := .PushJob }}
+{{- if $.HasMultipleImageTargets }}
+{{- $prerequisite = "merge" }}
+{{- end }}
 
   {{ $smokeJob }}:
-    if: {{ $.PublishJobIf }}
+    if: {{ $.PublishJobIf ($.SuccessfulNeeds $prerequisite) }}
 {{- if $.Image.GithubEnvironment }}
     environment: "{{ $.Image.GithubEnvironment }}"
 {{- end }}
-    needs: [{{ if $.HasMultipleImageTargets }}merge{{ else }}{{ .PushJob }}{{ end }}]
+    needs: [{{ $prerequisite }}]
     permissions:
       contents: read
       id-token: write
