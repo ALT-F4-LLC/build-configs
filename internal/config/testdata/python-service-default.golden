@@ -399,7 +399,7 @@ entrypoint = "src/vorpal.ts"
 }
 \ No newline at end of file
 -- out/docs/README.md --
-# Example worker
+# Example Worker
 
 A package fixture for Python runtime build metadata.
 -- out/justfile --
