@@ -953,6 +953,7 @@ async function main(): Promise<void> {
   if (target === shellArtifact) {
     await new PythonDevelopmentEnvironment(shellArtifact, SYSTEMS)
       .withArtifacts([
+        await context.fetchArtifactAlias("crane:0.22.1"),
         await context.fetchArtifactAlias("jq:1.8.1"),
         await context.fetchArtifactAlias("just:1.45.0"),
       ])
