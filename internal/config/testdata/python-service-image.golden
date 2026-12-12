@@ -98,27 +98,55 @@ validate() {
   printf 'validated image tag: %s\n' "$tag"
 }
 
+lookup_digest() {
+  local ref="$1" result digest
+  if result=$(crane digest "$ref" 2>&1); then
+    # Crane may log a HEAD-to-GET fallback before printing the digest.
+    digest="${result##*$'\n'}"
+    if [[ "$digest" =~ $digest_pattern ]]; then
+      printf '%s\n' "$digest"
+      return
+    fi
+  elif [[ "$result" == *"MANIFEST_UNKNOWN:"* ]]; then
+    # An empty digest means the registry confirmed the tag is absent.
+    return 0
+  fi
+  printf 'could not look up image tag %s: %s\n' "$ref" "$result" >&2
+  return 1
+}
+
 push_image() (
   local registry="$1" repository="$2" arch="$3" artifact="$4" promote="$5"
-  local tag image archive arch_ref scratch pushed_ref digest
+  local tag image archive arch_ref scratch pushed_ref digest existing
   validate_arch "$arch"
   tag=$(image_tag)
   image="$registry/$repository"
   archive="dist/$artifact/image.tar"
   arch_ref="$image:$tag-$arch"
 
-  # Push the archive directly so concurrent jobs never share daemon-local tags.
-  scratch=$(mktemp -d "$RUNNER_TEMP/image-push-$arch.XXXXXXXX")
-  trap 'rm -rf -- "$scratch"' EXIT
-  crane push --image-refs "$scratch/ref" "$archive" "$arch_ref"
-  pushed_ref=$(cat "$scratch/ref" 2>/dev/null || true)
-  digest="${pushed_ref##*@}"
-  if [[ "$pushed_ref" != "$image@$digest" || ! "$digest" =~ $digest_pattern ]]; then
-    printf 'could not read pushed image digest for %s\n' "$arch_ref" >&2
-    return 1
+  digest=$(lookup_digest "$arch_ref")
+  if [[ -n "$digest" ]]; then
+    printf '::notice::%s already exists (%s); leaving it unchanged\n' "$arch_ref" "$digest"
+  else
+    # Push the archive directly so concurrent jobs never share daemon-local tags.
+    scratch=$(mktemp -d "$RUNNER_TEMP/image-push-$arch.XXXXXXXX")
+    trap 'rm -rf -- "$scratch"' EXIT
+    crane push --image-refs "$scratch/ref" "$archive" "$arch_ref"
+    pushed_ref=$(cat "$scratch/ref" 2>/dev/null || true)
+    digest="${pushed_ref##*@}"
+    if [[ "$pushed_ref" != "$image@$digest" || ! "$digest" =~ $digest_pattern ]]; then
+      printf 'could not read pushed image digest for %s\n' "$arch_ref" >&2
+      return 1
+    fi
   fi
   if [[ "$promote" == true ]]; then
-    crane push "$archive" "$image:$tag"
+    existing=$(lookup_digest "$image:$tag")
+    if [[ -n "$existing" ]]; then
+      printf '::notice::%s already exists (%s); leaving it unchanged\n' "$image:$tag" "$existing"
+      digest="$existing"
+    else
+      crane tag "$image@$digest" "$tag"
+    fi
   fi
   mkdir -p "$RUNNER_TEMP/digests"
   printf '%s\n' "$digest" > "$RUNNER_TEMP/digests/$arch"
@@ -127,7 +155,7 @@ push_image() (
 merge_image() {
   local registry="$1" repository="$2" digest_dir="$3"
   shift 3
-  local tag image arch digest
+  local tag image arch digest existing
   local sources=()
   tag=$(image_tag)
   image="$registry/$repository"
@@ -147,6 +175,11 @@ merge_image() {
   if [[ ${#sources[@]} -lt 2 ]]; then
     printf 'multi-platform merge requires at least two image digests\n' >&2
     return 1
+  fi
+  existing=$(lookup_digest "$image:$tag")
+  if [[ -n "$existing" ]]; then
+    printf '::notice::%s already exists (%s); leaving it unchanged\n' "$image:$tag" "$existing"
+    return
   fi
   docker buildx imagetools create --tag "$image:$tag" "${sources[@]}"
   docker buildx imagetools inspect "$image:$tag"
