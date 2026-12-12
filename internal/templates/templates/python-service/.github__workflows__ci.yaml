@@ -63,6 +63,8 @@ jobs:
     steps:
 {{ .CheckSetupSteps "check" 6 }}
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 {{- if .Checks.UseMake }}
       - run: make lint
       - run: make secret-scan
