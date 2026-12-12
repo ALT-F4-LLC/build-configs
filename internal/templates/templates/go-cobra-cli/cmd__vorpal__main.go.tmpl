@@ -17,6 +17,33 @@ import (
 	"github.com/ALT-F4-LLC/vorpal/sdk/go/pkg/artifact/language"
 	"github.com/ALT-F4-LLC/vorpal/sdk/go/pkg/config"
 )
+{{- if .Vorpal.ExactReleaseToolchain }}
+
+// Select the module's release compiler before building the artifact. Vorpal
+// supplies the bootstrap Go binary separately.
+const releaseToolchainScript = `
+release_toolchain="$(awk '$1 == "go" { print "go" $2 }' go.mod)"
+preferred_toolchain="$(awk '$1 == "toolchain" { print $2 }' go.mod)"
+
+if [ -n "$preferred_toolchain" ] && [ "$preferred_toolchain" != default ]; then
+    release_toolchain="$preferred_toolchain"
+fi
+
+if ! printf '%s\n' "$release_toolchain" | grep -Eq '^go[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "release requires an exact Go patch version in go.mod" >&2
+    exit 1
+fi
+
+export GOTOOLCHAIN="$release_toolchain"
+actual_toolchain="$(go env GOVERSION)"
+if [ "$actual_toolchain" != "$release_toolchain" ]; then
+    echo "release compiler does not match go.mod" >&2
+    exit 1
+fi
+
+printf '%s\n' "$actual_toolchain" > "$VORPAL_OUTPUT/go-version.txt"
+`
+{{- end }}
 
 func main() {
 	ctx := config.GetContext()
@@ -63,6 +90,9 @@ func main() {
 		WithEnvironments(sandbox.environments({{ printf "%q" .Name }})).
 		WithSecrets(sandbox.secretsFor({{ printf "%q" .Name }})).
 		WithSourceScript(sandbox.scriptFor({{ printf "%q" .Name }})).
+{{- end }}
+{{- if .Vorpal.ExactReleaseToolchain }}
+		WithSourceScript(releaseToolchainScript).
 {{- end }}
 		Build(ctx)
 	if err != nil {
