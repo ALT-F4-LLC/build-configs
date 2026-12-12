@@ -397,6 +397,12 @@ for both role assumptions and defaults to `us-west-2`.
 `parameters.vorpal.tools` adds artifact aliases to the default development
 tools, such as `terraform-docs:0.20.0`.
 
+`parameters.schedule` sets a GitHub Actions cron schedule. Set
+`parameters.schedulePlanOnly: true` to skip apply for scheduled runs.
+The scheduled plan uses `-detailed-exitcode`, so changes fail the plan job
+and an empty plan passes. Scheduled plans still use the `tf-lock` concurrency
+group and keep the Terraform state lock.
+
 The plan job takes a concurrency group per pull request, `tf-plan-<number>`,
 and runs `just plan -lock=false` on pull requests, so a pull request's plan
 never waits for another pull request's plan or for an apply. Pushes and manual

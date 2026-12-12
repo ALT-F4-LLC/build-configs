@@ -88,6 +88,8 @@ type TerraformConfig struct {
 	Scaffold TerraformScaffoldConfig `json:"scaffold,omitempty" yaml:"scaffold,omitempty"`
 	Schedule *string                 `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 	Vorpal   TerraformVorpalConfig   `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
+	// SchedulePlanOnly skips scheduled applies and fails scheduled plans with changes.
+	SchedulePlanOnly bool `json:"schedulePlanOnly,omitempty" yaml:"schedulePlanOnly,omitempty"`
 	// RenovateEKSAddons renders a separate repository config for self-hosted Renovate.
 	RenovateEKSAddons bool `json:"renovateEksAddons,omitempty" yaml:"renovateEksAddons,omitempty"`
 }
@@ -127,12 +129,16 @@ func (c TerraformConfig) DevTools() []string {
 	return resolveTools(defaults, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
 }
 
-// PlanCommand returns the generated plan command for the selected lock policy.
+// PlanCommand renders the plan flags for pull requests and scheduled drift checks.
 func (c TerraformConfig) PlanCommand() string {
-	if c.GitHub.SerializePlans {
-		return "just plan"
+	command := "just plan"
+	if !c.GitHub.SerializePlans {
+		command += " ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
 	}
-	return "just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
+	if c.SchedulePlanOnly {
+		command += " ${{ github.event_name == 'schedule' && '-detailed-exitcode' || '' }}"
+	}
+	return command
 }
 
 // YAMLQuote safely renders a value as a double-quoted YAML string.

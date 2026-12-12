@@ -342,7 +342,7 @@ jobs:
       {{ $key }}: {{ if $.GitHub.Apply.HasEnvOverride $key }}{{ $.YAMLQuote $value }}{{ else }}{{ $value }}{{ end }}
     {{- end }}
     {{- end }}
-    if: ${{"{{"}} (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main') {{"}}"}}
+    if: ${{"{{"}} (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main'){{ if .SchedulePlanOnly }} && github.event_name != 'schedule'{{ end }} {{"}}"}}
     needs: plan
     permissions:
       contents: read

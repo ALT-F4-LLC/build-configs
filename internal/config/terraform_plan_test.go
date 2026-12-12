@@ -416,6 +416,78 @@ func TestTerraformPlanSkipsStateLockOnPullRequestsOnly(t *testing.T) {
 	}
 }
 
+func TestTerraformScheduledPlanOnly(t *testing.T) {
+	const schedule = "17 6 1 * *"
+	const driftFlag = " ${{ github.event_name == 'schedule' && '-detailed-exitcode' || '' }}"
+	for _, tc := range []struct {
+		name           string
+		serializePlans bool
+		wantPlan       string
+		wantGroup      string
+	}{
+		{"separate PR plans", false, terraformPlanRun + driftFlag, terraformPlanGroup},
+		{"serialized plans", true, "just plan" + driftFlag, "tf-lock"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			jobs := terraformPlanRender(t, map[string]any{
+				"schedule":         schedule,
+				"schedulePlanOnly": true,
+				"github":           map[string]any{"serializePlans": tc.serializePlans},
+			})
+
+			workflow := terraformVorpalReadFile(t, terraformCIWorkflowPath)
+			if !strings.Contains(workflow, "  schedule:\n    - cron: \""+schedule+"\"\n  workflow_dispatch:\n") {
+				t.Error("expected the configured schedule and the existing manual dispatch trigger")
+			}
+			_, plan := terraformPlanFindStep(jobs["plan"], func(step terraformPlanStep) bool {
+				return strings.HasPrefix(step.Run, "just plan")
+			})
+			if plan.Run != tc.wantPlan {
+				t.Errorf("plan command = %q, want %q", plan.Run, tc.wantPlan)
+			}
+			if plan.If != terraformPlanChecksPassed || plan.Shell != terraformCIVorpalShell {
+				t.Errorf("plan must keep the check condition and Vorpal shell: %+v", plan)
+			}
+			if got := jobs["plan"].Concurrency.Group; got != tc.wantGroup {
+				t.Errorf("plan concurrency group = %q, want %q", got, tc.wantGroup)
+			}
+			wantApply := "${{ (" + terraformCIForkGuard + ") && (github.ref == 'refs/heads/main') && github.event_name != 'schedule' }}"
+			if got := jobs["apply"].If; got != wantApply {
+				t.Errorf("apply condition = %q, want %q", got, wantApply)
+			}
+		})
+	}
+}
+
+func TestTerraformDetailedPlanExitCodes(t *testing.T) {
+	just, err := exec.LookPath("just")
+	if err != nil {
+		t.Skip("just is not installed")
+	}
+	terraformVorpalRender(t, map[string]any{"schedulePlanOnly": true, "schedule": "17 6 1 * *"})
+	bin := t.TempDir()
+	fakeTerraform := `#!/bin/sh
+test "$#" -eq 4 && test "$1" = plan && test "$2" = -out &&
+  test "$3" = terraform.tfplan && test "$4" = -detailed-exitcode || exit 99
+exit "$MOCK_TERRAFORM_EXIT"
+`
+	if err := os.WriteFile(filepath.Join(bin, "terraform"), []byte(fakeTerraform), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	for _, code := range []int{0, 1, 2} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			t.Setenv("MOCK_TERRAFORM_EXIT", strconv.Itoa(code))
+			cmd := exec.Command(just, "plan", "-detailed-exitcode")
+			output, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code {
+				t.Fatalf("want exit code %d, got %v\n%s", code, err, output)
+			}
+		})
+	}
+}
+
 func TestTerraformJustfilePlanForwardsArguments(t *testing.T) {
 	terraformVorpalRender(t, nil)
 
