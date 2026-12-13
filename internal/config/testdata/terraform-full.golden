@@ -80,6 +80,14 @@ on:
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
+# Hold the production group from the start of the workflow through apply.
+concurrency:
+  group: >-
+    ${{ github.ref == 'refs/heads/main' && 'tf-production'
+    || format('tf-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   check:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -127,7 +135,11 @@ jobs:
   plan:
     concurrency:
       cancel-in-progress: false
-      group: ${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}
+      queue: max
+      group: >-
+        ${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number)
+        || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('tf-dispatch-{0}', github.ref)
+        || 'tf-lock' }}
     env:
       TF_VAR_example: value
     # A same-repository PR can still report a stale plan after failed checks.
@@ -189,9 +201,8 @@ jobs:
     - run: just validate
       if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
-    # Pull request plans skip the state lock, so they never queue behind
-    # another plan or an apply. Pushes and manual runs keep it.
-    - run: just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}
+    # Pull request and non-main manual plans bypass the state lock.
+    - run: just plan ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && '-lock=false' || '' }}
       if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
     - if: github.event_name == 'pull_request' && needs.check.result == 'success'
@@ -308,6 +319,7 @@ jobs:
     concurrency:
       cancel-in-progress: false
       group: tf-lock
+      queue: max
     environment:
       name: prod
     env:

@@ -78,6 +78,16 @@ on:
       - main
   workflow_dispatch:
 
+# Hold the production group from the start of the workflow through apply.
+concurrency:
+  group: >-
+    ${{ github.ref == 'refs/heads/main' && 'tf-production'
+    || github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number)
+    || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('tf-dispatch-{0}', github.ref)
+    || format('tf-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   check:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -97,6 +107,7 @@ jobs:
   plan:
     concurrency:
       cancel-in-progress: false
+      queue: max
       group: tf-lock
     env:
       ARM_CLIENT_ID: "${{ vars.ENTRA_PLAN_CLIENT_ID }}"
@@ -303,6 +314,7 @@ jobs:
     concurrency:
       cancel-in-progress: false
       group: tf-lock
+      queue: max
     environment:
       name: prod
     env:
