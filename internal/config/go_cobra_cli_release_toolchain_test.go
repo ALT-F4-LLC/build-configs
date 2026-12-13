@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"go/parser"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -71,19 +72,25 @@ func TestGoCobraCliExactReleaseToolchainWithPrivateModules(t *testing.T) {
 }
 
 func TestGoCobraCliExactReleaseToolchainScript(t *testing.T) {
+	const buildDir = "tools/demo/cmd/demo"
 	goCobraCliRenderTemp(t, map[string]interface{}{
-		"vorpal": map[string]bool{"exactReleaseToolchain": true},
+		"vorpal": map[string]any{"exactReleaseToolchain": true, "buildDirectory": buildDir},
 	})
 	src := goCobraCliReadFile(t, "cmd/vorpal/main.go")
-	_, after, ok := strings.Cut(src, "const releaseToolchainScript = `\n")
-	script, _, closed := strings.Cut(after, "\n`")
+	_, after, ok := strings.Cut(src, "const releaseToolchainScript = ")
+	expression, _, closed := strings.Cut(after, "\n`")
 	if !ok || !closed {
 		t.Fatal("generated releaseToolchainScript is missing")
 	}
+	parsed, err := parser.ParseExpr(expression + "\n`")
+	if err != nil {
+		t.Fatalf("parse releaseToolchainScript: %v", err)
+	}
+	script := strings.Join(goCobraCliStrings(t, parsed), "")
 
 	bin := t.TempDir()
 	writeVorpalShellTestExecutable(t, filepath.Join(bin, "go"), `#!/bin/sh
-[ "$*" = "env GOVERSION" ] || exit 2
+[ "$*" = "-C tools/demo/cmd/demo env GOVERSION" ] || exit 2
 if [ -z "$TEST_COMPILER" ]; then
     printf '%s\n' "$GOTOOLCHAIN"
 else
@@ -93,27 +100,44 @@ fi
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	for _, tc := range []struct {
-		name     string
-		goMod    string
-		compiler string
-		version  string
-		wantErr  string
+		name      string
+		goMod     string
+		cliGoMod  string
+		noRootMod bool
+		compiler  string
+		version   string
+		wantErr   string
 	}{
 		{name: "go directive", goMod: "go 1.27.4\n", version: "go1.27.4"},
 		{name: "default toolchain", goMod: "go 1.27.4\ntoolchain default\n", version: "go1.27.4"},
 		{name: "toolchain precedence", goMod: "go 1.27.4\ntoolchain go1.27.5\n", version: "go1.27.5"},
+		{name: "nested module", goMod: "go 1.27.4\n", cliGoMod: "go 1.27.4\ntoolchain go1.27.5\n", version: "go1.27.5"},
+		{name: "module outside source root", noRootMod: true, wantErr: "no go.mod found within the source root"},
 		{name: "missing pin", wantErr: "release requires an exact Go patch version"},
 		{name: "minor version", goMod: "go 1.27\n", wantErr: "release requires an exact Go patch version"},
 		{name: "automatic fallback", goMod: "go 1.27.4\ntoolchain go1.27.4+auto\n", wantErr: "release requires an exact Go patch version"},
 		{name: "compiler mismatch", goMod: "go 1.27.4\n", compiler: "go1.27.5", wantErr: "release compiler does not match go.mod"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			parent := t.TempDir()
+			root := filepath.Join(parent, "source")
+			if err := os.MkdirAll(filepath.Join(root, buildDir), 0o750); err != nil {
+				t.Fatalf("create build directory: %v", err)
+			}
 			output := t.TempDir()
 			t.Setenv("TEST_COMPILER", tc.compiler)
 			t.Setenv("VORPAL_OUTPUT", output)
-			if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(tc.goMod), 0o600); err != nil {
+			moduleDir, goMod := root, tc.goMod
+			if tc.noRootMod {
+				moduleDir, goMod = parent, "go 1.27.6\n"
+			}
+			if err := os.WriteFile(filepath.Join(moduleDir, "go.mod"), []byte(goMod), 0o600); err != nil {
 				t.Fatalf("write go.mod: %v", err)
+			}
+			if tc.cliGoMod != "" {
+				if err := os.WriteFile(filepath.Join(root, "tools/demo/go.mod"), []byte(tc.cliGoMod), 0o600); err != nil {
+					t.Fatalf("write CLI module go.mod: %v", err)
+				}
 			}
 
 			cmd := exec.Command("bash", "-euo", "pipefail", "-c", script+"\nprintf '%s\\n' \"$GOTOOLCHAIN\"") //nolint:gosec // runs the rendered fixture with a stub compiler

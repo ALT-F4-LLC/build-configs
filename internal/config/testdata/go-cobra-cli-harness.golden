@@ -147,9 +147,26 @@ import (
 
 // Select the module's release compiler before building the artifact. Vorpal
 // supplies the bootstrap Go binary separately.
-const releaseToolchainScript = `
-release_toolchain="$(awk '$1 == "go" { print "go" $2 }' go.mod)"
-preferred_toolchain="$(awk '$1 == "toolchain" { print $2 }' go.mod)"
+const releaseToolchainScript = "release_build_directory='cmd/harness'\n" + `
+release_source_root="$(pwd -P)"
+release_module_dir="$(CDPATH= cd -P -- "$release_build_directory" && pwd -P)" || exit 1
+case "$release_module_dir" in
+    "$release_source_root"|"${release_source_root%/}"/*) ;;
+    *) echo "release build directory is outside the source root" >&2; exit 1 ;;
+esac
+
+while [ ! -f "$release_module_dir/go.mod" ]; do
+    if [ "$release_module_dir" = "$release_source_root" ]; then
+        echo "no go.mod found within the source root for $release_build_directory" >&2
+        exit 1
+    fi
+    release_module_dir="${release_module_dir%/*}"
+    release_module_dir="${release_module_dir:-/}"
+done
+
+release_go_mod="$release_module_dir/go.mod"
+release_toolchain="$(awk '$1 == "go" { print "go" $2 }' "$release_go_mod")"
+preferred_toolchain="$(awk '$1 == "toolchain" { print $2 }' "$release_go_mod")"
 
 if [ -n "$preferred_toolchain" ] && [ "$preferred_toolchain" != default ]; then
     release_toolchain="$preferred_toolchain"
@@ -161,7 +178,7 @@ if ! printf '%s\n' "$release_toolchain" | grep -Eq '^go[0-9]+\.[0-9]+\.[0-9]+$';
 fi
 
 export GOTOOLCHAIN="$release_toolchain"
-actual_toolchain="$(go env GOVERSION)"
+actual_toolchain="$(go -C "$release_build_directory" env GOVERSION)"
 if [ "$actual_toolchain" != "$release_toolchain" ]; then
     echo "release compiler does not match go.mod" >&2
     exit 1
