@@ -367,6 +367,12 @@ package-metadata refresh options together.
   The plan artifact can contain state and variable values, so restrict access
   and retention accordingly. See
   [upload-artifact retention](https://github.com/actions/upload-artifact#retention-period).
+- `planInApply: true` makes the `main` apply job plan and apply on one runner in
+  the `prod` environment. The job uses the apply runner, OIDC role, and
+  `apply.env` and `apply.steps` options for both operations. It removes the
+  saved plan during cleanup, and the workflow emits no `tf-plan` artifact.
+  PR plans and comments still run with their plan configuration. This mode
+  cannot be combined with `postPlanSteps`.
 - `serializePlans: true` puts every plan in `tf-lock` and keeps Terraform's
   state lock enabled. The default remains one lock-free plan per pull request.
 
