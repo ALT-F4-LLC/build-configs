@@ -27,9 +27,6 @@ const (
 
 type terraformPlanJob struct {
 	Env         map[string]string `yaml:"env"`
-	Environment struct {
-		Name string `yaml:"name"`
-	} `yaml:"environment"`
 	If          string            `yaml:"if"`
 	Needs       yaml.Node         `yaml:"needs"`
 	Outputs     map[string]string `yaml:"outputs"`
@@ -629,13 +626,13 @@ func TestTerraformPlanInApply(t *testing.T) {
 
 func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
 	t.Helper()
-	const applySecret = "${{ secrets.PROD_INPUT }}"
+	const prodInputRef = "${{ secrets.PROD_INPUT }}"
 	github := map[string]any{
 		"serializePlans": serialize,
 		"appToken":       true,
 		"privateModules": []string{"example-module"},
 		"apply": map[string]any{
-			"env":   map[string]any{"TF_VAR_prod_input": applySecret},
+			"env":   map[string]any{"TF_VAR_prod_input": prodInputRef},
 			"steps": []any{map[string]any{"name": "Prepare prod", "run": "just prepare-prod"}},
 		},
 		"jobs": map[string]any{"apply": map[string]any{"runsOn": "custom-apply-runner"}},
@@ -669,13 +666,14 @@ func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
 	}
 
 	apply := jobs["apply"]
+	environment := terraformCIParseWorkflow(t).Jobs["apply"].Environment.Name
 	wantApplyIf := "${{ " + prodCondition + " && " + terraformPlanChecksPassed + " }}"
-	if apply.If != wantApplyIf || apply.Needs.Value != "check" || apply.Environment.Name != "prod" {
+	if apply.If != wantApplyIf || apply.Needs.Value != "check" || environment != "prod" {
 		t.Errorf("apply routing = %q, needs %q, environment %q; want %q after check in prod",
-			apply.If, apply.Needs.Value, apply.Environment.Name, wantApplyIf)
+			apply.If, apply.Needs.Value, environment, wantApplyIf)
 	}
 	if apply.RunsOn != "custom-apply-runner" || apply.Concurrency != legacy["apply"].Concurrency ||
-		!maps.Equal(apply.Permissions, legacy["apply"].Permissions) || apply.Env["TF_VAR_prod_input"] != applySecret {
+		!maps.Equal(apply.Permissions, legacy["apply"].Permissions) || apply.Env["TF_VAR_prod_input"] != prodInputRef {
 		t.Error("apply changed the runner, concurrency, permissions or environment inputs")
 	}
 	role, _ := terraformPlanFindStep(apply, func(s terraformPlanStep) bool {
