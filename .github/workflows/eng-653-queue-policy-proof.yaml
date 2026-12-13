@@ -1,0 +1,24 @@
+name: ENG-653 queue policy syntax proof
+
+on:
+  push:
+    branches:
+      - feature/eng-653-queue-policy-proof
+
+permissions: {}
+
+concurrency:
+  group: eng-653-queue-policy-proof-workflow
+  cancel-in-progress: false
+  queue: ${{ github.event_name == 'push' && 'single' || 'max' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: eng-653-queue-policy-proof-job
+      cancel-in-progress: false
+      queue: ${{ github.event_name == 'push' && 'max' || 'single' }}
+    steps:
+      - run: date -u +%FT%TZ
