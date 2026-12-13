@@ -22,7 +22,9 @@ const (
 	terraformPRPlanGroup      = "github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number)"
 	terraformDispatchGroup    = "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('tf-dispatch-{0}', github.ref)"
 	terraformPlanGroup        = "${{ " + terraformPRPlanGroup + " || " + terraformDispatchGroup + " || 'tf-lock' }}"
-	terraformPlanRun          = "just plan ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && '-lock=false' || '' }}"
+	terraformLockFreePlan     = "(github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))"
+	terraformPlanRun          = "just plan ${{ " + terraformLockFreePlan + " && '-lock=false' || '' }}"
+	terraformPlanQueue        = "${{ " + terraformLockFreePlan + " && 'single' || 'max' }}"
 	terraformApplyInitRun     = `TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init`
 )
 
@@ -85,7 +87,9 @@ func terraformPlanFindStep(job terraformPlanJob, pred func(terraformPlanStep) bo
 }
 
 func TestTerraformWorkflowQueuesMainThroughApply(t *testing.T) {
-	const production = "${{ github.ref == 'refs/heads/main' && 'tf-production'"
+	const mainRef = "github.ref == 'refs/heads/main'"
+	const production = "${{ " + mainRef + " && 'tf-production'"
+	const queue = "${{ " + mainRef + " && 'max' || 'single' }}"
 	const perRun = " || format('tf-run-{0}', github.run_id) }}"
 	for _, tc := range []struct {
 		name       string
@@ -97,7 +101,7 @@ func TestTerraformWorkflowQueuesMainThroughApply(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wf := terraformPlanRenderWorkflow(t, map[string]any{"github": map[string]any{"serializePlans": tc.serialized}})
-			if want := (terraformPlanConcurrency{Group: tc.group, Queue: "max"}); wf.Concurrency != want {
+			if want := (terraformPlanConcurrency{Group: tc.group, Queue: queue}); wf.Concurrency != want {
 				t.Errorf("workflow concurrency = %+v, want %+v", wf.Concurrency, want)
 			}
 			if got := wf.Jobs["apply"].Needs.Value; got != "plan" {
@@ -470,9 +474,9 @@ func TestTerraformStateLockStaysInTFLockQueue(t *testing.T) {
 					}
 					want := terraformPlanConcurrency{Group: "tf-lock", Queue: "max"}
 					if !tc.serialized && name == "plan" {
-						// The exact command and group conditions must agree: only PRs
-						// and non-main dispatches skip locking and bypass tf-lock.
+						// Lock-free plans bypass tf-lock and keep a single pending slot.
 						want.Group = terraformPlanGroup
+						want.Queue = terraformPlanQueue
 						if step.Run != terraformPlanRun {
 							t.Errorf("default plan command = %q, want %q", step.Run, terraformPlanRun)
 						}

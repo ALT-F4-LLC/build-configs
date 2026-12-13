@@ -414,8 +414,9 @@ Both queues use `queue: max` to allow up to 100 waiting entries.
 
 By default, plans on pull requests and manual dispatches outside `main` run
 `just plan -lock=false`. Pull request plans use `tf-plan-<number>`, and manual
-plans outside `main` use `tf-dispatch-<ref>` with the full ref. The justfile
-`plan` recipe forwards its arguments to `terraform plan`.
+plans outside `main` use `tf-dispatch-<ref>` with the full ref. These groups
+keep only the newest pending entry. The justfile `plan` recipe forwards its
+arguments to `terraform plan`.
 
 On pull requests the plan job also renders a summary table of the resource
 changes with `jq`, and posts it with the full plan as one comment, which later

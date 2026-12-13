@@ -84,7 +84,7 @@ concurrency:
     ${{ github.ref == 'refs/heads/main' && 'tf-production'
     || format('tf-run-{0}', github.run_id) }}
   cancel-in-progress: false
-  queue: max
+  queue: ${{ github.ref == 'refs/heads/main' && 'max' || 'single' }}
 
 jobs:
   check:
@@ -133,11 +133,11 @@ jobs:
   plan:
     concurrency:
       cancel-in-progress: false
-      queue: max
       group: >-
         ${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number)
         || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('tf-dispatch-{0}', github.ref)
         || 'tf-lock' }}
+      queue: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && 'single' || 'max' }}
     env:
       TF_VAR_PLATFORM_DIRECTORY_TOKEN: ${{ secrets.TF_VAR_PLATFORM_DIRECTORY_TOKEN }}
     # A same-repository PR can still report a stale plan after failed checks.

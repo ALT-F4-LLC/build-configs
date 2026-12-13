@@ -86,7 +86,7 @@ concurrency:
     || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('tf-dispatch-{0}', github.ref)
     || format('tf-run-{0}', github.run_id) }}
   cancel-in-progress: false
-  queue: max
+  queue: ${{ github.ref == 'refs/heads/main' && 'max' || 'single' }}
 
 jobs:
   check:
@@ -107,8 +107,8 @@ jobs:
   plan:
     concurrency:
       cancel-in-progress: false
-      queue: max
       group: tf-lock
+      queue: max
     env:
       ARM_CLIENT_ID: "${{ vars.ENTRA_PLAN_CLIENT_ID }}"
       ARM_TENANT_ID: ${{ vars.ENTRA_TENANT_ID }}

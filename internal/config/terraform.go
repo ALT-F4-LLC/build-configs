@@ -131,10 +131,10 @@ func (c TerraformConfig) DevTools() []string {
 }
 
 // PlanCommand renders the plan flags for lock-free plans and scheduled drift checks.
-func (c TerraformConfig) PlanCommand() string {
+func (c TerraformConfig) PlanCommand(lockFreeCondition string) string {
 	command := "just plan"
 	if !c.GitHub.SerializePlans {
-		command += " ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && '-lock=false' || '' }}"
+		command += " ${{ " + lockFreeCondition + " && '-lock=false' || '' }}"
 	}
 	if c.SchedulePlanOnly {
 		command += " ${{ github.event_name == 'schedule' && '-detailed-exitcode' || '' }}"
