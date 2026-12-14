@@ -923,17 +923,31 @@ tar --extract --no-same-owner --file="$VORPAL_WORKSPACE/rootfs.tar" --directory=
 
 bundle="./source/curl-cacert/cacert-${caBundleVersion}.pem"
 cert_dir="$VORPAL_OUTPUT/etc/ssl/certs"
+staged_certs=$(mktemp -d "$VORPAL_WORKSPACE/mozilla-certs.XXXXXXXX")
 mkdir -p "$cert_dir"
 install -m 0644 "$bundle" "$VORPAL_OUTPUT/etc/ssl/cert.pem"
 
 # OpenSSL uses the hashed directory even when SSL_CERT_FILE is overridden.
-awk -v dir="$cert_dir" '
-  /^-----BEGIN CERTIFICATE-----$/ { path = sprintf("%s/vorpal-mozilla-%03d.pem", dir, ++count) }
+awk -v dir="$staged_certs" -v version="${caBundleVersion}" '
+  /^-----BEGIN CERTIFICATE-----$/ { path = sprintf("%s/vorpal-mozilla-%s-%03d.pem", dir, version, ++count) }
   path { print > path }
   /^-----END CERTIFICATE-----$/ { close(path); path = "" }
   END { if (!count || path) exit 1 }
 ' "$bundle"
-openssl rehash -n "$cert_dir"`,
+
+# Rehash only the new roots. The base may have symlinks that only resolve
+# inside the finished image.
+openssl rehash -n "$staged_certs"
+mv "$staged_certs"/*.pem "$cert_dir/"
+for link in "$staged_certs"/*.[0-9]*; do
+  filename=$(basename "$link")
+  hash="\${filename%.*}"
+  index=0
+  while [ -e "$cert_dir/$hash.$index" ] || [ -L "$cert_dir/$hash.$index" ]; do
+    index=$((index + 1))
+  done
+  ln -s "$(readlink "$link")" "$cert_dir/$hash.$index"
+done`,
     [],
   );
   return new Artifact("example-worker-rootfs", [step], [system])
