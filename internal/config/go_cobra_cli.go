@@ -33,13 +33,15 @@ func (c GoCobraCliCIConfig) validate() error {
 // program. Includes feeds the CLI artifact build; SourceIncludes feeds the
 // Vorpal.toml source table that builds the Vorpal program itself. Tools adds
 // Vorpal artifact aliases to the default list; ExcludeTools removes defaults
-// by name or full alias.
+// by name or full alias. ExactReleaseToolchain pins the CLI artifact compiler
+// to an exact release in go.mod and records the version in the artifact.
 type GoCobraCliVorpalConfig struct {
-	BuildDirectory string   `json:"buildDirectory,omitempty" yaml:"buildDirectory,omitempty"`
-	Includes       []string `json:"includes,omitempty" yaml:"includes,omitempty"`
-	SourceIncludes []string `json:"sourceIncludes,omitempty" yaml:"sourceIncludes,omitempty"`
-	Tools          []string `json:"tools,omitempty" yaml:"tools,omitempty"`
-	ExcludeTools   []string `json:"excludeTools,omitempty" yaml:"excludeTools,omitempty"`
+	BuildDirectory        string   `json:"buildDirectory,omitempty" yaml:"buildDirectory,omitempty"`
+	Includes              []string `json:"includes,omitempty" yaml:"includes,omitempty"`
+	SourceIncludes        []string `json:"sourceIncludes,omitempty" yaml:"sourceIncludes,omitempty"`
+	Tools                 []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	ExcludeTools          []string `json:"excludeTools,omitempty" yaml:"excludeTools,omitempty"`
+	ExactReleaseToolchain bool     `json:"exactReleaseToolchain,omitempty" yaml:"exactReleaseToolchain,omitempty"`
 }
 
 // DevTools returns the Vorpal artifact aliases the development environment
