@@ -911,7 +911,9 @@ The generated secret scan runs Gitleaks on Git history. Set
 `parameters.checks.detectSecretsBaseline: true` to also scan tracked and
 non-ignored untracked files with detect-secrets. With this option, include
 `detect-secrets` in the locked uv development dependencies and commit
-`.secrets.baseline` at the repository root. New findings fail the check.
+`.secrets.baseline` at the repository root. The scan uses the baseline's
+configured detectors and filters and leaves the file intact. New findings
+fail the check.
 Set `parameters.checks.requireMigrationTests: true` to fail the migration
 check when pytest collects no tests. Both options require the generated checks.
 
