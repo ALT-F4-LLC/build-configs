@@ -147,6 +147,9 @@ async function main(): Promise<void> {
 {{- end }}
         await context.fetchArtifactAlias("jq:1.8.1"),
         await context.fetchArtifactAlias("just:1.45.0"),
+{{- range .Vorpal.ExtraTools }}
+        await context.fetchArtifactAlias({{ $.JSString . }}),
+{{- end }}
       ])
       .build(context);
   } else if (target === runtimeArtifact) {

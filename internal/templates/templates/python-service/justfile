@@ -3,7 +3,7 @@
 # Do not edit it by hand. Listing a path in .bcignore opts that file
 # out of generation.
 
-check: lint secret-scan compile test test-migrate
+check: lint secret-scan compile test{{ if .Checks.Postgres }} test-migrate{{ end }}
 
 alias build := compile
 {{- if .Checks.UseMake }}
@@ -22,9 +22,11 @@ compile:
 
 test:
     make test
+{{- if .Checks.Postgres }}
 
 test-migrate:
     make test-migrate
+{{- end }}
 {{- else }}
 
 sync:
@@ -82,9 +84,11 @@ compile: sync
 
 test: sync
     uv run --no-sync pytest
+{{- if .Checks.Postgres }}
 
 test-migrate: sync
     uv run --no-sync pytest -m pg -v -n 0{{ if not .Checks.RequireMigrationTests }} || test "$?" -eq 5{{ end }}
+{{- end }}
 {{- end }}
 
 package-all:
@@ -104,4 +108,8 @@ push registry arch artifact promote:
 
 merge-image registry:
     bash .github/scripts/publish-image.sh merge "{{"{{"}} registry {{"}}"}}" "{{ .Image.Repository }}" "${RUNNER_TEMP:?RUNNER_TEMP is not set}/digests"{{ range .ImageTargets }} "{{ .Arch }}"{{ end }}
+{{- end }}
+{{- if .Just.ImportLocal }}
+
+import 'justfile.local'
 {{- end }}

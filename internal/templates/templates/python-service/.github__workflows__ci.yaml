@@ -44,6 +44,7 @@ jobs:
 {{- if .CheckNeedsOIDC "check" }}
       id-token: write
 {{- end }}
+{{- if .Checks.Postgres }}
     env:
       PG_TEST_DSN: postgresql://test:test@localhost:5432/test
     services:
@@ -60,6 +61,7 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+{{- end }}
     steps:
 {{ .CheckSetupSteps "check" 6 }}
       - uses: actions/checkout@v7
@@ -70,7 +72,9 @@ jobs:
       - run: make secret-scan
       - run: make build
       - run: make test
+{{- if .Checks.Postgres }}
       - run: make test-migrate
+{{- end }}
 {{- else }}
       - run: just lint
         shell: bash .github/vorpal-shell.sh {0}
@@ -80,8 +84,10 @@ jobs:
         shell: bash .github/vorpal-shell.sh {0}
       - run: just test
         shell: bash .github/vorpal-shell.sh {0}
+{{- if .Checks.Postgres }}
       - run: just test-migrate
         shell: bash .github/vorpal-shell.sh {0}
+{{- end }}
 {{- end }}
       - if: always()
         uses: actions/upload-artifact@v7

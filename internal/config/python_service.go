@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 
@@ -12,6 +13,7 @@ const PythonServiceName = "python-service"
 
 var (
 	pythonModulePattern      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+	pythonToolAliasPattern   = regexp.MustCompile(`^([A-Za-z0-9._+-]+/)?[A-Za-z0-9._+-]+:[A-Za-z0-9._+-]+$`)
 	pythonRuntimeFilePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 	pinnedRootfsPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
 )
@@ -25,15 +27,23 @@ type PythonServiceConfig struct {
 		RootfsImage  string   `json:"rootfsImage,omitempty" yaml:"rootfsImage,omitempty"`
 	} `json:"python,omitempty" yaml:"python,omitempty"`
 	Checks struct {
+		Postgres              bool   `json:"postgres" yaml:"postgres"`
 		UseMake               bool   `json:"useMake,omitempty" yaml:"useMake,omitempty"`
 		RoleARN               string `json:"roleArn,omitempty" yaml:"roleArn,omitempty"`
 		DetectSecretsBaseline bool   `json:"detectSecretsBaseline,omitempty" yaml:"detectSecretsBaseline,omitempty"`
 		RequireMigrationTests bool   `json:"requireMigrationTests,omitempty" yaml:"requireMigrationTests,omitempty"`
 	} `json:"checks,omitempty" yaml:"checks,omitempty"`
+	Vorpal struct {
+		ExtraTools []string `json:"extraTools,omitempty" yaml:"extraTools,omitempty"`
+	} `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
+	Just struct {
+		ImportLocal bool `json:"importLocal,omitempty" yaml:"importLocal,omitempty"`
+	} `json:"just,omitempty" yaml:"just,omitempty"`
 }
 
 func NewPythonServiceConfig(c Config) PythonServiceConfig {
 	cfg := PythonServiceConfig{servicePublishingConfig: newServicePublishingConfig(c)}
+	cfg.Checks.Postgres = true
 	cfg.Python.Command = c.Name
 	cfg.Python.Module = strings.ReplaceAll(c.Name, "-", "_")
 	return cfg
@@ -99,6 +109,20 @@ func (c PythonServiceConfig) validate() error {
 	}
 	if c.Checks.UseMake && (c.Checks.DetectSecretsBaseline || c.Checks.RequireMigrationTests) {
 		return fmt.Errorf("checks.detectSecretsBaseline and checks.requireMigrationTests require the generated checks (checks.useMake must be false)")
+	}
+	if !c.Checks.Postgres && c.Checks.RequireMigrationTests {
+		return fmt.Errorf("checks.requireMigrationTests requires checks.postgres")
+	}
+	for _, alias := range c.Vorpal.ExtraTools {
+		if len(alias) > 255 || !pythonToolAliasPattern.MatchString(alias) {
+			return fmt.Errorf("vorpal.extraTools entry %q must be a tagged Vorpal alias such as ffmpeg:8.0.1", alias)
+		}
+	}
+	if c.Just.ImportLocal {
+		info, err := os.Stat("justfile.local")
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("just.importLocal requires a regular justfile.local file with the repository recipes")
+		}
 	}
 	return c.Image.validate()
 }
