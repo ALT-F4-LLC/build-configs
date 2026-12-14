@@ -1,7 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -63,13 +65,103 @@ func TestPythonServiceOptInChecks(t *testing.T) {
 	justfile := string(content)
 	for _, want := range []string{
 		"gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD .",
-		"uv run --no-sync detect-secrets scan",
+		`uv run --no-sync python -c "$scan" "$@" > "$report"`,
+		`baseline.load(baseline.load_from_file(".secrets.baseline"))`,
 		"--slurpfile baseline .secrets.baseline",
 		"uv run --no-sync pytest -m pg -v -n 0\n",
 	} {
 		if !strings.Contains(justfile, want) {
 			t.Errorf("opt-in checks must generate %q", want)
 		}
+	}
+}
+
+func TestPythonServiceSecretScanHonorsBaselineFilters(t *testing.T) {
+	for _, tool := range []string{"detect-secrets", "git", "jq", "just", "python"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("secret-scan recipe test needs %s on PATH: %v", tool, err)
+		}
+	}
+	if err := exec.Command("python", "-c", "import detect_secrets").Run(); err != nil {
+		t.Skipf("secret-scan recipe test needs detect-secrets in the Python environment: %v", err)
+	}
+
+	rendered := t.TempDir()
+	t.Chdir(rendered)
+	cfg := NewPythonServiceConfig(Config{Name: "example"})
+	cfg.Checks.DetectSecretsBaseline = true
+	if err := cfg.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run the rendered recipe in a clean repo with the real detect-secrets package.
+	// Stub uv environment setup and Gitleaks, which are independent of the filter.
+	bin := t.TempDir()
+	writeVorpalShellTestExecutable(t, filepath.Join(bin, "uv"), `#!/bin/sh
+case "$1" in
+    sync) exit 0 ;;
+    run) test "$2" = --no-sync || exit 2; shift 2; exec "$@" ;;
+esac
+exit 2
+`)
+	writeVorpalShellTestExecutable(t, filepath.Join(bin, "gitleaks"), "#!/bin/sh\nexit 0\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Chdir(t.TempDir())
+	if output, err := exec.Command("git", "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, output)
+	}
+	if err := os.MkdirAll("tests/fixtures", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	fixture := []byte("password: \"sample-local-passphrase\"\n")
+	if err := os.WriteFile("tests/fixtures/sample.yaml", fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := exec.Command("detect-secrets", "scan", "--exclude-files", "^tests/fixtures/", "--", "tests/fixtures/sample.yaml").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".secrets.baseline", baseline, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("git", "add", "--", ".secrets.baseline", "tests/fixtures/sample.yaml").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, output)
+	}
+	runScan := func() ([]byte, error) {
+		return exec.Command("just", "--justfile", filepath.Join(rendered, "justfile"), "--working-directory", ".", "secret-scan").CombinedOutput() //nolint:gosec // runs the justfile rendered into the test's temp dir
+	}
+	if output, err := runScan(); err != nil {
+		t.Fatalf("excluded fixture should pass: %v\n%s", err, output)
+	}
+	if err := os.WriteFile("new.yaml", fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := runScan(); err == nil || !bytes.Contains(output, []byte("1 new detect-secrets finding(s)")) {
+		t.Errorf("new finding should fail the scan: %v\n%s", err, output)
+	}
+	if err := os.WriteFile("tests/.secrets.baseline", fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := runScan(); err == nil || !bytes.Contains(output, []byte("2 new detect-secrets finding(s)")) {
+		t.Errorf("a nested baseline should also be scanned: %v\n%s", err, output)
+	}
+	got, err := os.ReadFile(".secrets.baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, baseline) {
+		t.Error("secret-scan rewrote the committed baseline")
+	}
+
+	verifiedOnly, err := exec.Command("detect-secrets", "scan", "--only-verified", "--", "new.yaml").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".secrets.baseline", verifiedOnly, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := runScan(); err != nil {
+		t.Fatalf("a baseline requiring verification should exclude unverified findings: %v\n%s", err, output)
 	}
 }
 
