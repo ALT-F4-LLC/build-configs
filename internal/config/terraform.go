@@ -132,11 +132,11 @@ func (c TerraformConfig) DevTools() []string {
 	return resolveTools(defaults, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
 }
 
-// PlanCommand renders the plan flags for pull requests and scheduled drift checks.
-func (c TerraformConfig) PlanCommand() string {
+// PlanCommand renders the plan flags for lock-free plans and scheduled drift checks.
+func (c TerraformConfig) PlanCommand(lockFreeCondition string) string {
 	command := "just plan"
 	if !c.GitHub.SerializePlans {
-		command += " ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
+		command += " ${{ " + lockFreeCondition + " && '-lock=false' || '' }}"
 	}
 	if c.SchedulePlanOnly {
 		command += " ${{ github.event_name == 'schedule' && '-detailed-exitcode' || '' }}"

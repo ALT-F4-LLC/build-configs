@@ -373,8 +373,8 @@ package-metadata refresh options together.
   The plan artifact can contain state and variable values, so restrict access
   and retention accordingly. See
   [upload-artifact retention](https://github.com/actions/upload-artifact#retention-period).
-- `serializePlans: true` puts every plan in `tf-lock` and keeps Terraform's
-  state lock enabled. The default remains one lock-free plan per pull request.
+- `serializePlans: true` queues every plan in `tf-lock` with Terraform's state
+  lock enabled. Per-PR and non-main dispatch groups move to workflow level.
 
 Set `parameters.renovateEksAddons: true` to generate `.github/renovate-eks.json`
 for annotated EKS add-on pins in Terraform files. Point the self-hosted
@@ -414,11 +414,15 @@ The scheduled plan uses `-detailed-exitcode`, so changes fail the plan job
 and an empty plan passes. Scheduled plans still use the `tf-lock` concurrency
 group and keep the Terraform state lock.
 
-The plan job takes a concurrency group per pull request, `tf-plan-<number>`,
-and runs `just plan -lock=false` on pull requests, so a pull request's plan
-never waits for another pull request's plan or for an apply. Pushes and manual
-runs share `tf-lock` with every apply and keep the state lock. The justfile
-`plan` recipe forwards its arguments to `terraform plan`.
+A workflow-level `tf-production` queue holds each `main` run through plan and
+apply. Jobs that retain the Terraform state lock share the `tf-lock` job queue.
+Both queues use `queue: max` to allow up to 100 waiting entries.
+
+By default, plans on pull requests and manual dispatches outside `main` run
+`just plan -lock=false`. Pull request plans use `tf-plan-<number>`, and manual
+plans outside `main` use `tf-dispatch-<ref>` with the full ref. These groups
+keep only the newest pending entry. The justfile `plan` recipe forwards its
+arguments to `terraform plan`.
 
 On pull requests the plan job also renders a summary table of the resource
 changes with `jq`, and posts it with the full plan as one comment, which later
