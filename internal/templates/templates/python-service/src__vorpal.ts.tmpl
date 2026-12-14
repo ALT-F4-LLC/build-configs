@@ -105,15 +105,22 @@ chmod 0755 "$VORPAL_OUTPUT/bin/{{ .Python.Command }}"`,
   );
   return new Artifact(runtimeArtifact, [step], [system]).withSources([source]).build(context);
 }
-{{- if and .HasImage .Python.RootfsImage }}
+{{- if .HasImage }}
 
 async function buildRootfs(context: ConfigContext, system: string): Promise<string> {
+  const caBundleVersion = "1776122862";
+  const caBundle = new ArtifactSource("curl-cacert", `https://sdk.vorpal.build/source/cacert-${caBundleVersion}.pem`).build();
+{{- if .Python.RootfsImage }}
   const platform = system === "x86_64-linux" ? "linux/amd64" : "linux/arm64";
   const crane = await context.fetchArtifactAlias("crane:0.22.1");
   const jq = await context.fetchArtifactAlias("jq:1.8.1");
   const rootfsImage = {{ .JSString .Python.RootfsImage }};
+{{- else }}
+  const baseRootfs = await context.fetchArtifactAlias({{ .JSString .Image.Rootfs }});
+{{- end }}
   const step = await shell(
     context,
+{{- if .Python.RootfsImage }}
     [crane, jq],
     [],
     `set -o pipefail
@@ -124,10 +131,32 @@ if ! "$crane" config --platform "${platform}" "${rootfsImage}" |
   exit 1
 fi
 "$crane" export --platform "${platform}" "${rootfsImage}" "$VORPAL_WORKSPACE/rootfs.tar"
-tar --extract --no-same-owner --file="$VORPAL_WORKSPACE/rootfs.tar" --directory="$VORPAL_OUTPUT"`,
+tar --extract --no-same-owner --file="$VORPAL_WORKSPACE/rootfs.tar" --directory="$VORPAL_OUTPUT"
+{{- else }}
+    [baseRootfs],
+    [],
+    `cp -a "${getEnvKey(baseRootfs)}/." "$VORPAL_OUTPUT/"
+{{- end }}
+
+bundle="./source/curl-cacert/cacert-${caBundleVersion}.pem"
+printf '%s  %s\\n' 'b6e66569cc3d438dd5abe514d0df50005d570bfc96c14dca8f768d020cb96171' "$bundle" | sha256sum --check
+cert_dir="$VORPAL_OUTPUT/etc/ssl/certs"
+mkdir -p "$cert_dir"
+install -m 0644 "$bundle" "$VORPAL_OUTPUT/etc/ssl/cert.pem"
+
+# OpenSSL uses the hashed directory even when SSL_CERT_FILE is overridden.
+awk -v dir="$cert_dir" '
+  /^-----BEGIN CERTIFICATE-----$/ { path = sprintf("%s/vorpal-mozilla-%03d.pem", dir, ++count) }
+  path { print > path }
+  /^-----END CERTIFICATE-----$/ { close(path); path = "" }
+  END { if (!count || path) exit 1 }
+' "$bundle"
+openssl rehash -n "$cert_dir"`,
     [],
   );
-  return new Artifact({{ .JSString (printf "%s-rootfs" .Name) }}, [step], [system]).build(context);
+  return new Artifact({{ .JSString (printf "%s-rootfs" .Name) }}, [step], [system])
+    .withSources([caBundle])
+    .build(context);
 }
 {{- end }}
 
@@ -157,11 +186,7 @@ async function main(): Promise<void> {
       throw new Error(`unsupported image system: ${system}`);
     }
     const cpython = await new Cpython().build(context);
-{{- if .Python.RootfsImage }}
     const rootfs = await buildRootfs(context, system);
-{{- else }}
-    const rootfs = await context.fetchArtifactAlias({{ .JSString .Image.Rootfs }});
-{{- end }}
     const runtime = await buildRuntime(context, cpython, system);
     await new OciImage(imageArtifact, rootfs)
       .withAliases([`${imageArtifact}:latest`])
