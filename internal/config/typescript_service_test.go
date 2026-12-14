@@ -523,11 +523,17 @@ func TestTypeScriptServiceImageTagValidation(t *testing.T) {
 		output, err := cmd.CombinedOutput()
 		return string(output), err
 	}
-	if out, err := run("refs/heads/main", "abcdef0123456789"); err != nil || !strings.Contains(out, "validated image tag: abcdef0") {
+	const sha = "abc123456789abcd"
+	if out, err := run("refs/heads/main", sha); err != nil || !strings.Contains(out, "validated image tag: abc1234") {
 		t.Errorf("main tag validation = %q, %v", out, err)
 	}
-	if out, err := run("refs/tags/v1.2.3", "abcdef0123456789"); err != nil || !strings.Contains(out, "validated image tag: v1.2.3") {
-		t.Errorf("release tag validation = %q, %v", out, err)
+	if out, err := run("refs/tags/abc1234", sha); err == nil || !strings.Contains(out, "reserved for 7-character commit SHA image tags") {
+		t.Errorf("SHA-shaped release tag validation = %q, %v", out, err)
+	}
+	for _, tag := range []string{"0.1.0", "v1.2.3", "abc123", "abc12345", "ABC1234"} {
+		if out, err := run("refs/tags/"+tag, sha); err != nil || strings.TrimSpace(out) != "validated image tag: "+tag {
+			t.Errorf("release tag %q validation = %q, %v", tag, out, err)
+		}
 	}
 	for _, ref := range []string{"refs/tags/v1.2.3-amd64", "refs/tags/v1.2.3-arm64"} {
 		if out, err := run(ref, "abcdef0123456789"); err == nil || !strings.Contains(out, "reserved architecture suffix") {
