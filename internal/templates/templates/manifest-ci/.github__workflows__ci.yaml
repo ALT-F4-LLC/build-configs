@@ -24,11 +24,11 @@
           "$RUNNER_TEMP/$directory/bin/gh" --version
 
       - name: Set up Vorpal with S3 registry
-        uses: ALT-F4-LLC/setup-vorpal-action@9ae30b86fe82d82e15742a21564ee182e812d920
+        uses: {{ .SetupVorpalAction }}
         with:
-          version: "0.6.0"
+          version: "{{ .VorpalVersion }}"
           registry-backend: s3
-          registry-backend-s3-bucket: altf4llc-vorpal-registry
+          registry-backend-s3-bucket: {{ .VorpalRegistryBucket }}
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
@@ -61,8 +61,8 @@ concurrency:
 
 env:
   AWS_DEFAULT_REGION: us-west-2
-  GH_CLI_VERSION: "2.106.0"
-  GH_CLI_SHA256: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
+  GH_CLI_VERSION: "{{ .GitHubCLIVersion }}"
+  GH_CLI_SHA256: {{ .GitHubCLISHA256X64 }}
 
 jobs:
   generate:{{ template "manifest-ci-job" . }}
