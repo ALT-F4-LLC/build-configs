@@ -28,6 +28,9 @@ type terraformCIWorkflowJob struct {
 	Permissions map[string]string         `yaml:"permissions"`
 	RunsOn      string                    `yaml:"runs-on"`
 	Steps       []terraformCIWorkflowStep `yaml:"steps"`
+	Environment struct {
+		Name string `yaml:"name"`
+	} `yaml:"environment"`
 }
 
 type terraformCIWorkflowStep struct {

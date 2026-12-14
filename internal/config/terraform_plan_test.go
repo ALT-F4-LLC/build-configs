@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,24 +20,35 @@ import (
 
 const (
 	terraformPlanChecksPassed = "needs.check.result == 'success'"
-	terraformPlanGroup        = "${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}"
-	terraformPlanRun          = "just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}"
+	terraformPRPlanGroup      = "github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number)"
+	terraformDispatchGroup    = "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('tf-dispatch-{0}', github.ref)"
+	terraformPlanGroup        = "${{ " + terraformPRPlanGroup + " || " + terraformDispatchGroup + " || 'tf-lock' }}"
+	terraformLockFreePlan     = "(github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))"
+	terraformPlanRun          = "just plan ${{ " + terraformLockFreePlan + " && '-lock=false' || '' }}"
+	terraformPlanQueue        = "${{ " + terraformLockFreePlan + " && 'single' || 'max' }}"
 	terraformApplyInitRun     = `TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init`
 )
 
+type terraformPlanConcurrency struct {
+	Group            string `yaml:"group"`
+	CancelInProgress bool   `yaml:"cancel-in-progress"`
+	Queue            string `yaml:"queue"`
+}
+
+type terraformPlanWorkflow struct {
+	Concurrency terraformPlanConcurrency    `yaml:"concurrency"`
+	Jobs        map[string]terraformPlanJob `yaml:"jobs"`
+}
+
 type terraformPlanJob struct {
-	Env         map[string]string `yaml:"env"`
-	If          string            `yaml:"if"`
-	Needs       yaml.Node         `yaml:"needs"`
-	Outputs     map[string]string `yaml:"outputs"`
-	Permissions map[string]string `yaml:"permissions"`
-	RunsOn      string            `yaml:"runs-on"`
-	Concurrency struct {
-		Group            string `yaml:"group"`
-		CancelInProgress bool   `yaml:"cancel-in-progress"`
-		Queue            string `yaml:"queue"`
-	} `yaml:"concurrency"`
-	Steps []terraformPlanStep `yaml:"steps"`
+	Env         map[string]string        `yaml:"env"`
+	If          string                   `yaml:"if"`
+	Needs       yaml.Node                `yaml:"needs"`
+	Outputs     map[string]string        `yaml:"outputs"`
+	Permissions map[string]string        `yaml:"permissions"`
+	RunsOn      string                   `yaml:"runs-on"`
+	Concurrency terraformPlanConcurrency `yaml:"concurrency"`
+	Steps       []terraformPlanStep      `yaml:"steps"`
 }
 
 type terraformPlanStep struct {
@@ -52,15 +64,18 @@ type terraformPlanStep struct {
 
 func terraformPlanRender(t *testing.T, params map[string]any) map[string]terraformPlanJob {
 	t.Helper()
+	return terraformPlanRenderWorkflow(t, params).Jobs
+}
+
+func terraformPlanRenderWorkflow(t *testing.T, params map[string]any) terraformPlanWorkflow {
+	t.Helper()
 	terraformVorpalRender(t, params)
 
-	var wf struct {
-		Jobs map[string]terraformPlanJob `yaml:"jobs"`
-	}
+	var wf terraformPlanWorkflow
 	if err := yaml.Unmarshal([]byte(terraformVorpalReadFile(t, terraformCIWorkflowPath)), &wf); err != nil {
 		t.Fatalf("workflow does not parse as YAML: %v", err)
 	}
-	return wf.Jobs
+	return wf
 }
 
 func terraformPlanFindStep(job terraformPlanJob, pred func(terraformPlanStep) bool) (int, terraformPlanStep) {
@@ -72,22 +87,28 @@ func terraformPlanFindStep(job terraformPlanJob, pred func(terraformPlanStep) bo
 	return -1, terraformPlanStep{}
 }
 
-// Plans on pull requests take one lock group per pull request, so they never
-// queue behind another plan or an apply. Pushes and manual runs, and every
-// apply, share tf-lock.
-func TestTerraformConcurrencyIsolatesPullRequestPlans(t *testing.T) {
-	jobs := terraformPlanRender(t, nil)
-
-	if got := jobs["plan"].Concurrency.Group; got != terraformPlanGroup {
-		t.Errorf("plan concurrency group =\n  %q\nwant\n  %q", got, terraformPlanGroup)
-	}
-	if got := jobs["apply"].Concurrency.Group; got != "tf-lock" {
-		t.Errorf("apply concurrency group = %q, want tf-lock", got)
-	}
-	for name, job := range jobs {
-		if job.Concurrency.CancelInProgress {
-			t.Errorf("job %s cancels in-progress runs, which could interrupt a state lock", name)
-		}
+func TestTerraformWorkflowQueuesMainThroughApply(t *testing.T) {
+	const mainRef = "github.ref == 'refs/heads/main'"
+	const production = "${{ " + mainRef + " && 'tf-production'"
+	const queue = "${{ " + mainRef + " && 'max' || 'single' }}"
+	const perRun = " || format('tf-run-{0}', github.run_id) }}"
+	for _, tc := range []struct {
+		name       string
+		serialized bool
+		group      string
+	}{
+		{"default", false, production + perRun},
+		{"serialized", true, production + " || " + terraformPRPlanGroup + " || " + terraformDispatchGroup + perRun},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := terraformPlanRenderWorkflow(t, map[string]any{"github": map[string]any{"serializePlans": tc.serialized}})
+			if want := (terraformPlanConcurrency{Group: tc.group, Queue: queue}); wf.Concurrency != want {
+				t.Errorf("workflow concurrency = %+v, want %+v", wf.Concurrency, want)
+			}
+			if got := wf.Jobs["apply"].Needs.Value; got != "plan" {
+				t.Errorf("apply needs %q, want plan", got)
+			}
+		})
 	}
 }
 
@@ -101,21 +122,8 @@ func TestTerraformSerializePlansKeepsFailedChecksOutOfStateLock(t *testing.T) {
 	})
 
 	planJob := jobs["plan"]
-	if planJob.Concurrency.Group != "tf-lock" || planJob.Concurrency.CancelInProgress || planJob.Concurrency.Queue != "" {
-		t.Errorf("plan must keep the existing tf-lock behavior: %+v", planJob.Concurrency)
-	}
 	if want := "${{ !cancelled() && (" + terraformCIForkGuard + ") && " + terraformPlanChecksPassed + " }}"; planJob.If != want {
 		t.Errorf("serialized plan must only run after passing checks: got %q, want %q", planJob.If, want)
-	}
-	apply := jobs["apply"]
-	if apply.Concurrency.Group != "tf-lock" || apply.Concurrency.CancelInProgress || apply.Concurrency.Queue != "" {
-		t.Errorf("apply must keep the existing tf-lock behavior: %+v", apply.Concurrency)
-	}
-	_, plan := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Run, "just plan")
-	})
-	if got := plan.Run; got != "just plan" {
-		t.Errorf("plan step run = %q, want just plan without disabling the state lock", got)
 	}
 	planArtifact, deploy := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
 		return s.With["name"] == "tf-plan"
@@ -448,23 +456,57 @@ func TestTerraformJustfileAddsCustomChecksAndPrerequisites(t *testing.T) {
 	}
 }
 
-func TestTerraformPlanSkipsStateLockOnPullRequestsOnly(t *testing.T) {
-	jobs := terraformPlanRender(t, nil)
-
-	_, plan := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Run, "just plan")
-	})
-	if plan.Run != terraformPlanRun {
-		t.Errorf("plan step run = %q, want %q", plan.Run, terraformPlanRun)
-	}
-	if plan.Shell != terraformCIVorpalShell {
-		t.Errorf("plan step shell = %q, want %q", plan.Shell, terraformCIVorpalShell)
-	}
-	_, apply := terraformPlanFindStep(jobs["apply"], func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Run, "just apply")
-	})
-	if apply.Run != "just apply" {
-		t.Errorf("apply step run = %q, want just apply (the apply always locks)", apply.Run)
+func TestTerraformStateLockStaysInTFLockQueue(t *testing.T) {
+	stateCommand := regexp.MustCompile(`(?m)^[\t ]*(just|terraform) (plan|apply)\b`)
+	for _, tc := range []struct {
+		name       string
+		serialized bool
+	}{
+		{"default", false},
+		{"serialized", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			jobs := terraformPlanRender(t, map[string]any{"github": map[string]any{"serializePlans": tc.serialized}})
+			checked := map[string]bool{}
+			for name, job := range jobs {
+				for _, step := range job.Steps {
+					if !stateCommand.MatchString(step.Run) {
+						continue
+					}
+					want := terraformPlanConcurrency{Group: "tf-lock", Queue: "max"}
+					if !tc.serialized && name == "plan" {
+						// Lock-free plans bypass tf-lock and keep a single pending slot.
+						want.Group = terraformPlanGroup
+						want.Queue = terraformPlanQueue
+						if step.Run != terraformPlanRun {
+							t.Errorf("default plan command = %q, want %q", step.Run, terraformPlanRun)
+						}
+					}
+					if job.Concurrency != want {
+						t.Errorf("job %s runs %q with concurrency %+v, want %+v", name, step.Run, job.Concurrency, want)
+					}
+					checked[name] = true
+				}
+			}
+			if !checked["plan"] || !checked["apply"] {
+				t.Fatalf("expected to check the plan and apply commands, checked %v", checked)
+			}
+			_, plan := terraformPlanFindStep(jobs["plan"], func(step terraformPlanStep) bool {
+				return stateCommand.MatchString(step.Run)
+			})
+			if plan.Shell != terraformCIVorpalShell {
+				t.Errorf("plan step shell = %q, want %q", plan.Shell, terraformCIVorpalShell)
+			}
+			if tc.serialized && plan.Run != "just plan" {
+				t.Errorf("serialized plan command = %q, want just plan", plan.Run)
+			}
+			_, apply := terraformPlanFindStep(jobs["apply"], func(step terraformPlanStep) bool {
+				return stateCommand.MatchString(step.Run)
+			})
+			if apply.Run != "just apply" {
+				t.Errorf("apply command = %q, want just apply", apply.Run)
+			}
+		})
 	}
 }
 
@@ -608,6 +650,127 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	justfile := terraformVorpalReadFile(t, "justfile")
 	if !strings.Contains(justfile, "init:\n    terraform init\n") || strings.Contains(justfile, "init-readonly:") {
 		t.Errorf("justfile must retain the existing init recipe without adding init-readonly:\n%s", justfile)
+	}
+}
+
+func TestTerraformPlanInApply(t *testing.T) {
+	for _, serialize := range []bool{false, true} {
+		t.Run("serializePlans="+strconv.FormatBool(serialize), func(t *testing.T) {
+			for _, scheduleOnly := range []bool{false, true} {
+				t.Run("schedulePlanOnly="+strconv.FormatBool(scheduleOnly), func(t *testing.T) {
+					testTerraformPlanInApply(t, serialize, scheduleOnly)
+				})
+			}
+		})
+	}
+}
+
+func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
+	t.Helper()
+	const prodInputRef = "${{ secrets.PROD_INPUT }}"
+	github := map[string]any{
+		"serializePlans": serialize,
+		"appToken":       true,
+		"privateModules": []string{"example-module"},
+		"apply": map[string]any{
+			"env":   map[string]any{"TF_VAR_prod_input": prodInputRef},
+			"steps": []any{map[string]any{"name": "Prepare prod", "run": "just prepare-prod"}},
+		},
+		"jobs": map[string]any{"apply": map[string]any{"runsOn": "custom-apply-runner"}},
+	}
+	params := map[string]any{
+		"github": github, "schedule": "0 6 * * 1", "schedulePlanOnly": scheduleOnly,
+	}
+	legacy := terraformPlanRender(t, params)
+	github["planInApply"] = true
+	jobs := terraformPlanRender(t, params)
+
+	prodCondition := "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+	if scheduleOnly {
+		prodCondition += " && github.event_name != 'schedule'"
+	}
+	wantPreview := legacy["plan"]
+	wantPreview.If = strings.TrimSuffix(wantPreview.If, " }}") + " && !(" + prodCondition + ") }}"
+	wantPreview.Steps = slices.DeleteFunc(wantPreview.Steps, func(s terraformPlanStep) bool {
+		return s.With["name"] == "tf-plan"
+	})
+	if !reflect.DeepEqual(jobs["plan"], wantPreview) ||
+		!reflect.DeepEqual(jobs["plan-comment"].Steps, legacy["plan-comment"].Steps) {
+		t.Error("expected existing preview and PR comment behavior apart from production routing and tf-plan transfer")
+	}
+	for job, spec := range jobs {
+		for _, step := range spec.Steps {
+			if step.With["name"] == "tf-plan" {
+				t.Errorf("job %s still transfers the tf-plan artifact (%s)", job, step.Uses)
+			}
+		}
+	}
+
+	apply := jobs["apply"]
+	environment := terraformCIParseWorkflow(t).Jobs["apply"].Environment.Name
+	wantApplyIf := "${{ " + prodCondition + " && " + terraformPlanChecksPassed + " }}"
+	if apply.If != wantApplyIf || apply.Needs.Value != "check" || environment != "prod" {
+		t.Errorf("apply routing = %q, needs %q, environment %q; want %q after check in prod",
+			apply.If, apply.Needs.Value, environment, wantApplyIf)
+	}
+	if apply.RunsOn != "custom-apply-runner" || apply.Concurrency != legacy["apply"].Concurrency ||
+		!maps.Equal(apply.Permissions, legacy["apply"].Permissions) || apply.Env["TF_VAR_prod_input"] != prodInputRef {
+		t.Error("apply changed the runner, concurrency, permissions or environment inputs")
+	}
+	role, _ := terraformPlanFindStep(apply, func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "aws-actions/configure-aws-credentials@") &&
+			strings.HasSuffix(s.With["role-to-assume"], "-demo-apply")
+	})
+	last := role
+	if role < 0 {
+		t.Fatal("production job is missing the apply role")
+	}
+	for _, command := range []string{"just prepare-prod", "just init", "just validate", "just plan", "just apply", "rm -f -- terraform.tfplan"} {
+		index, step := terraformPlanFindStep(apply, func(s terraformPlanStep) bool { return s.Run == command })
+		if index <= last {
+			t.Fatalf("apply step %q has index %d, expected after %d", command, index, last)
+		}
+		last = index
+		switch command {
+		case "just init":
+			if !strings.Contains(step.Env["GIT_CONFIG_KEY_0"], "steps.module-token.outputs.token") {
+				t.Error("protected init is missing private module authentication")
+			}
+		case "just plan", "just apply":
+			if step.If != "" || step.Shell != terraformCIVorpalShell ||
+				step.Env["GITHUB_TOKEN"] != "${{ steps.generate-token.outputs.token }}" {
+				t.Errorf("protected %q should require prior success and use the apply GitHub token and Vorpal shell: %+v", command, step)
+			}
+		case "rm -f -- terraform.tfplan":
+			if step.If != "always()" || step.Shell != "bash" {
+				t.Errorf("cleanup must use Bash and run even after failure: %+v", step)
+			}
+		}
+	}
+}
+
+func TestTerraformPlanInApplyRejectsPostPlanSteps(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := Config{Name: "demo", Template: TerraformName, Parameters: map[string]any{
+		"github": map[string]any{
+			"planInApply":   true,
+			"postPlanSteps": []any{map[string]any{"name": "Guard", "run": "just no-destroy"}},
+		},
+	}}
+	tpl, err := cfg.GetTemplater()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "parameters.github.planInApply cannot be combined with parameters.github.postPlanSteps"
+	if err := tpl.Render(); err == nil || err.Error() != want {
+		t.Fatalf("Render error = %v, want %q", err, want)
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("invalid config wrote files: %v", entries)
 	}
 }
 
