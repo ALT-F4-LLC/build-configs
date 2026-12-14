@@ -274,19 +274,15 @@ func goServiceCheckPushGating(t *testing.T, wf goServiceWorkflow, c GoServiceCon
 	offset := 0
 	if c.NeedsVorpalSetupForJob("push") {
 		if c.NeedsVorpalOIDCForJob("push") {
-			if len(push.Steps) < 3 || !strings.HasPrefix(push.Steps[0].Uses, goServiceAWSAction) ||
-				push.Steps[1].Name != "Install GitHub CLI" ||
-				!strings.HasPrefix(push.Steps[2].Uses, "ALT-F4-LLC/setup-vorpal-action@") {
-				t.Fatalf("hosted Vorpal setup steps = %+v, want OIDC, GitHub CLI, setup action", push.Steps[:min(3, len(push.Steps))])
+			if len(push.Steps) == 0 || !strings.HasPrefix(push.Steps[0].Uses, goServiceAWSAction) {
+				t.Fatalf("push steps = %+v, want the Vorpal OIDC role first", push.Steps)
 			}
-			offset = 3
-		} else {
-			if len(push.Steps) < 2 || push.Steps[0].Name != "Install GitHub CLI" ||
-				!strings.HasPrefix(push.Steps[1].Uses, "ALT-F4-LLC/setup-vorpal-action@") {
-				t.Fatalf("Pod Identity Vorpal setup steps = %+v, want GitHub CLI and setup action", push.Steps[:min(2, len(push.Steps))])
-			}
-			offset = 2
+			offset++
 		}
+		if len(push.Steps) <= offset || !strings.HasPrefix(push.Steps[offset].Uses, "ALT-F4-LLC/setup-vorpal-action@") {
+			t.Fatalf("push steps = %+v, want the Vorpal setup action at index %d", push.Steps, offset)
+		}
+		offset++
 	}
 	steps := push.Steps[offset:]
 	want := []string{"actions/checkout@", "actions/download-artifact@", "just --version", goServiceAWSAction, goServiceRegistryLogin, `just push "$REGISTRY" "$TAG"`, `docker logout "$REGISTRY"`}

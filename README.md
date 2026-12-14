@@ -259,10 +259,10 @@ visibility: public
   particular job. A job override wins over the repository runner, which wins
   over the visibility default. The legacy `altf4llc` runner remains available;
   it already carries Vorpal.
-- `public` runs every job on `ubuntu-latest`. A GitHub-hosted runner has no
-  Vorpal, so each job installs a checksum-pinned GitHub CLI and starts
-  `ALT-F4-LLC/setup-vorpal-action`, pinned to Vorpal 0.6.0, before any step
-  that runs through the Vorpal shell. The step selects the
+- `public` defaults to `ubuntu-latest`. The `ubuntu-latest` and
+  `ubuntu-latest-arm64` runners provide `gh` for Vorpal release attestation.
+  Each job starts `ALT-F4-LLC/setup-vorpal-action`, pinned to Vorpal 0.6.0,
+  before any step that runs through the Vorpal shell. The step selects the
   `altf4llc-vorpal-registry` S3 registry, because the local registry a fresh
   runner starts holds none of the tool aliases the development environment
   fetches. A registry needs AWS credentials, which come from GitHub OIDC and
@@ -280,12 +280,13 @@ visibility: public
   keep the session for the whole job, so a job longer than the role's maximum
   session (one hour by default) loses registry access. Every job builds the
   development environment cold.
-- The `altf4llc-k8s` and `altf4llc-k8s-arm64` runners use EKS Pod Identity,
-  not a GitHub OIDC AWS role, for the Vorpal registry. Their setup step passes
-  `AWS_REGION: us-west-2`, installs `gh` for release attestation, and does not
-  grant `id-token: write` solely for Vorpal. The setup action supports x64 and
-  aarch64, but consumer Vorpal lockfiles must also include `aarch64-linux`
-  before an ARM64 Vorpal build is supported.
+- The `altf4llc-k8s` and `altf4llc-k8s-arm64` runner images provide `gh` and
+  use EKS Pod Identity for the Vorpal registry. Their setup step passes
+  `AWS_REGION: us-west-2` and needs no `id-token: write` for Vorpal.
+  The setup action supports x64 and aarch64. ARM64 Vorpal builds require
+  `aarch64-linux` in the consumer's Vorpal lockfile.
+- For other runner labels that require Vorpal setup, the workflow installs a
+  checksum-pinned GitHub CLI before starting the setup action.
 - TypeScript deployment jobs use the runner's AWS CLI directly; Kubernetes
   runners install `awscli` for these jobs, while hosted and legacy runners use
   their existing AWS CLI installations.
