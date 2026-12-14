@@ -476,6 +476,14 @@ parameters:
 The fork guard applies to both jobs. To keep a custom Vorpal wrapper or
 program, list `.github/vorpal-shell.sh` or `cmd/vorpal/main.go` in `.bcignore`.
 
+Set `parameters.vorpal.exactReleaseToolchain: true` to build the Vorpal CLI
+artifact with the exact Go patch release declared in the nearest `go.mod`
+from `parameters.vorpal.buildDirectory` up to the source root. A non-default
+`toolchain` directive takes precedence over the `go` directive. The build
+sets `GOTOOLCHAIN` to that release, fails if the compiler version differs,
+and records the version in `go-version.txt` at the artifact root. This option
+applies to the CLI artifact build.
+
 ### `go-lambda`
 
 `go-lambda` scaffolds an lambda setup in Go.
