@@ -159,15 +159,25 @@ func (c Config) VorpalSetupStep(indent int) string {
 
 func (c Config) VorpalSetupStepForJob(job string, indent int) string {
 	runner := c.RunnerForJob(job)
-	return vorpalSetupStep(indent, c.VorpalRoleARN(), runnerUsesPodIdentity(runner))
+	return vorpalSetupStep(indent, c.VorpalRoleARN(), runner)
 }
 
 func runnerUsesPodIdentity(runner string) bool {
 	return runner == PrivateKubernetesRunner || runner == PrivateKubernetesARM64Runner
 }
 
-func vorpalSetupStep(indent int, roleARN string, podIdentity bool, conditions ...string) string {
+func runnerHasGitHubCLI(runner string) bool {
+	switch runner {
+	case PrivateKubernetesRunner, PrivateKubernetesARM64Runner, PublicRunner, PublicARM64Runner:
+		return true
+	default:
+		return false
+	}
+}
+
+func vorpalSetupStep(indent int, roleARN, runner string, conditions ...string) string {
 	pad := strings.Repeat(" ", indent)
+	podIdentity := runnerUsesPodIdentity(runner)
 	var b strings.Builder
 	writeStep := func(key, value string) {
 		fmt.Fprintf(&b, "%s- %s: %s\n", pad, key, value)
@@ -179,25 +189,28 @@ func vorpalSetupStep(indent int, roleARN string, podIdentity bool, conditions ..
 		writeStep("uses", configureAWSAction)
 		fmt.Fprintf(&b, "%s  with:\n%s    audience: sts.amazonaws.com\n%s    aws-region: %s\n%s    role-to-assume: %s\n", pad, pad, pad, hostedVorpalRegion, pad, roleARN)
 	}
-	writeStep("name", "Install GitHub CLI")
-	fmt.Fprintf(&b, "%s  env:\n%s    GH_CLI_VERSION: %s\n%s    GH_CLI_SHA256_X64: %s\n%s    GH_CLI_SHA256_ARM64: %s\n%s  run: |\n", pad, pad, githubCLIVersion, pad, githubCLISHA256X64, pad, githubCLISHA256ARM64, pad)
-	for _, line := range []string{
-		"case \"$RUNNER_ARCH\" in",
-		"  X64) arch=amd64; expected_sha256=\"$GH_CLI_SHA256_X64\" ;;",
-		"  ARM64) arch=arm64; expected_sha256=\"$GH_CLI_SHA256_ARM64\" ;;",
-		"  *) echo \"::error::Unsupported runner architecture: $RUNNER_ARCH\"; exit 1 ;;",
-		"esac",
-		"archive=\"gh_${GH_CLI_VERSION}_linux_${arch}.tar.gz\"",
-		"curl --fail --location --silent --show-error \\",
-		"  \"https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}\" \\",
-		"  --output \"$RUNNER_TEMP/$archive\"",
-		"printf '%s  %s\\n' \"$expected_sha256\" \"$RUNNER_TEMP/$archive\" | sha256sum --check -",
-		"tar -xzf \"$RUNNER_TEMP/$archive\" -C \"$RUNNER_TEMP\"",
-		"mkdir -p \"$RUNNER_TEMP/gh-bin\"",
-		"install -m 0755 \"$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh\" \"$RUNNER_TEMP/gh-bin/gh\"",
-		"echo \"$RUNNER_TEMP/gh-bin\" >> \"$GITHUB_PATH\"",
-	} {
-		fmt.Fprintf(&b, "%s    %s\n", pad, line)
+	// Runner overrides can reference images whose installed tools are unknown.
+	if !runnerHasGitHubCLI(runner) {
+		writeStep("name", "Install GitHub CLI")
+		fmt.Fprintf(&b, "%s  env:\n%s    GH_CLI_VERSION: %s\n%s    GH_CLI_SHA256_X64: %s\n%s    GH_CLI_SHA256_ARM64: %s\n%s  run: |\n", pad, pad, githubCLIVersion, pad, githubCLISHA256X64, pad, githubCLISHA256ARM64, pad)
+		for _, line := range []string{
+			"case \"$RUNNER_ARCH\" in",
+			"  X64) arch=amd64; expected_sha256=\"$GH_CLI_SHA256_X64\" ;;",
+			"  ARM64) arch=arm64; expected_sha256=\"$GH_CLI_SHA256_ARM64\" ;;",
+			"  *) echo \"::error::Unsupported runner architecture: $RUNNER_ARCH\"; exit 1 ;;",
+			"esac",
+			"archive=\"gh_${GH_CLI_VERSION}_linux_${arch}.tar.gz\"",
+			"curl --fail --location --silent --show-error \\",
+			"  \"https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}\" \\",
+			"  --output \"$RUNNER_TEMP/$archive\"",
+			"printf '%s  %s\\n' \"$expected_sha256\" \"$RUNNER_TEMP/$archive\" | sha256sum --check -",
+			"tar -xzf \"$RUNNER_TEMP/$archive\" -C \"$RUNNER_TEMP\"",
+			"mkdir -p \"$RUNNER_TEMP/gh-bin\"",
+			"install -m 0755 \"$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh\" \"$RUNNER_TEMP/gh-bin/gh\"",
+			"echo \"$RUNNER_TEMP/gh-bin\" >> \"$GITHUB_PATH\"",
+		} {
+			fmt.Fprintf(&b, "%s    %s\n", pad, line)
+		}
 	}
 	writeStep("uses", setupVorpalAction)
 	if podIdentity {

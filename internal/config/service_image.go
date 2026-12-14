@@ -118,7 +118,7 @@ func (c servicePublishingConfig) VorpalSetupStepForJob(job string, indent int) s
 	if runner == PrivateRunner {
 		return ""
 	}
-	return vorpalSetupStep(indent, c.VorpalRoleARN(), runnerUsesPodIdentity(runner))
+	return vorpalSetupStep(indent, c.VorpalRoleARN(), runner)
 }
 
 func (c servicePublishingConfig) VorpalSetupStepForPlatform(job, system string, indent int) string {
@@ -126,7 +126,7 @@ func (c servicePublishingConfig) VorpalSetupStepForPlatform(job, system string, 
 	if runner == PrivateRunner {
 		return ""
 	}
-	return vorpalSetupStep(indent, c.VorpalRoleARN(), runnerUsesPodIdentity(runner))
+	return vorpalSetupStep(indent, c.VorpalRoleARN(), runner)
 }
 
 func (c servicePublishingConfig) ForkGuardedIf(condition string) string {
