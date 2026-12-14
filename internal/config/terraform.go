@@ -14,7 +14,8 @@ const TerraformName = "terraform"
 // GitHubConfig holds Terraform workflow options. RunsOn overrides the runner
 // the repository's visibility picks; Plan and Apply add job-specific settings,
 // PostPlanSteps run after the plan is saved, PlanArtifact configures the plan
-// upload, and SerializePlans places every plan in the shared tf-lock group.
+// upload, PlanInApply keeps the plan in the protected apply job, and
+// SerializePlans places every plan in the shared tf-lock group.
 type GitHubConfig struct {
 	GitHubRunnerConfig
 	AppToken              bool                     `json:"appToken,omitempty" yaml:"appToken,omitempty"`
@@ -24,6 +25,7 @@ type GitHubConfig struct {
 	PostPlanSteps         []GitHubRunStep          `json:"postPlanSteps,omitempty" yaml:"postPlanSteps,omitempty"`
 	Apply                 GitHubJobConfig          `json:"apply,omitempty" yaml:"apply,omitempty"`
 	PlanArtifact          GitHubPlanArtifactConfig `json:"planArtifact,omitempty" yaml:"planArtifact,omitempty"`
+	PlanInApply           bool                     `json:"planInApply,omitempty" yaml:"planInApply,omitempty"`
 	SerializePlans        bool                     `json:"serializePlans,omitempty" yaml:"serializePlans,omitempty"`
 	privateModulesPresent bool
 }
@@ -297,6 +299,9 @@ func (c TerraformConfig) Render() error {
 	}
 	if err := c.GitHub.PlanArtifact.Validate(); err != nil {
 		return err
+	}
+	if c.GitHub.PlanInApply && len(c.GitHub.PostPlanSteps) > 0 {
+		return fmt.Errorf("parameters.github.planInApply cannot be combined with parameters.github.postPlanSteps")
 	}
 
 	files, err := templates.RenderTemplates(c.renderMap(), c)

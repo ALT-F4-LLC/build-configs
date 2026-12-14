@@ -2,6 +2,10 @@
 {{- $applyEnv := .GitHub.ApplyJobEnv -}}
 {{- $planEnvLength := len $planEnv -}}
 {{- $applyEnvLength := len $applyEnv -}}
+{{- $prodPlan := "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'" -}}
+{{- if .SchedulePlanOnly -}}
+{{- $prodPlan = printf "%s && github.event_name != 'schedule'" $prodPlan -}}
+{{- end -}}
 {{- $checksPassed := "needs.check.result == 'success'" -}}
 {{- $prCheckFailed := "github.event_name == 'pull_request' && needs.check.result == 'failure'" -}}
 {{- $main := "github.ref == 'refs/heads/main'" -}}
@@ -86,10 +90,10 @@ jobs:
     {{- end }}
     {{- end }}
     {{- if .GitHub.SerializePlans }}
-    if: ${{"{{"}} !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && {{ $checksPassed }} {{"}}"}}
+    if: ${{"{{"}} !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && {{ $checksPassed }}{{ if .GitHub.PlanInApply }} && !({{ $prodPlan }}){{ end }} {{"}}"}}
     {{- else }}
     # A same-repository PR can still report a stale plan after failed checks.
-    if: ${{"{{"}} !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ({{ $checksPassed }} || ({{ $prCheckFailed }})) {{"}}"}}
+    if: ${{"{{"}} !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ({{ $checksPassed }} || ({{ $prCheckFailed }})){{ if .GitHub.PlanInApply }} && !({{ $prodPlan }}){{ end }} {{"}}"}}
     {{- end }}
     needs:
     - check
@@ -221,7 +225,9 @@ jobs:
         echo "::endgroup::"
       shell: bash .github/vorpal-shell.sh {0}
     {{- if .GitHub.SerializePlans }}
+    {{- if not .GitHub.PlanInApply }}
     {{- template "terraform-plan-artifact" . }}
+    {{- end }}
     - if: ${{"{{"}} !cancelled() && steps.render-plan-summary.outcome == 'success' {{"}}"}}
       id: upload-comment-summary
       name: Upload rendered PR plan
@@ -360,7 +366,7 @@ jobs:
           } else {
             await github.rest.issues.createComment({ owner, repo, issue_number, body });
           }
-    {{- if not .GitHub.SerializePlans }}
+    {{- if and (not .GitHub.SerializePlans) (not .GitHub.PlanInApply) }}
     {{- template "terraform-plan-artifact" . }}
     {{- end }}
 
@@ -377,8 +383,13 @@ jobs:
       {{ $key }}: {{ if $.GitHub.Apply.HasEnvOverride $key }}{{ $.YAMLQuote $value }}{{ else }}{{ $value }}{{ end }}
     {{- end }}
     {{- end }}
+    {{- if .GitHub.PlanInApply }}
+    if: ${{"{{"}} {{ $prodPlan }} && {{ $checksPassed }} {{"}}"}}
+    needs: check
+    {{- else }}
     if: ${{"{{"}} (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main'){{ if .SchedulePlanOnly }} && github.event_name != 'schedule'{{ end }} {{"}}"}}
     needs: plan
+    {{- end }}
     permissions:
       contents: read
       id-token: write
@@ -413,9 +424,11 @@ jobs:
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
+    {{- if not .GitHub.PlanInApply }}
     - uses: actions/download-artifact@v8
       with:
         name: tf-plan
+    {{- end }}
     - run: aws sts get-caller-identity
       shell: bash .github/vorpal-shell.sh {0}
 {{- range .GitHub.Apply.Steps }}
@@ -429,7 +442,7 @@ jobs:
       {{- end }}
       {{- end }}
 {{- end }}
-    - run: TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init
+    - run: {{ if not .GitHub.PlanInApply }}TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" {{ end }}just init
       {{- if .GitHub.PrivateModules }}
       env:
         GIT_CONFIG_COUNT: "2"
@@ -439,12 +452,28 @@ jobs:
         GIT_CONFIG_VALUE_1: 'ssh://git@github.com/'
       {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
+    {{- if .GitHub.PlanInApply }}
+    - run: just validate
+      shell: bash .github/vorpal-shell.sh {0}
+    - run: just plan
+      {{- if .GitHub.AppToken }}
+      env:
+        GITHUB_TOKEN: ${{"{{"}} steps.generate-token.outputs.token {{"}}"}}
+      {{- end }}
+      shell: bash .github/vorpal-shell.sh {0}
+    {{- end }}
     - run: just apply
       {{- if .GitHub.AppToken }}
       env:
         GITHUB_TOKEN: ${{"{{"}} steps.generate-token.outputs.token {{"}}"}}
       {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
+    {{- if .GitHub.PlanInApply }}
+    - name: Remove local Terraform plan
+      if: always()
+      run: rm -f -- terraform.tfplan
+      shell: bash
+    {{- end }}
 {{- define "terraform-plan-artifact" }}
 {{- $checksPassed := "needs.check.result == 'success'" }}
     - uses: actions/upload-artifact@v7

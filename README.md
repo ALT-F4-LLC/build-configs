@@ -359,6 +359,12 @@ package-metadata refresh options together.
   shell and may set their own `env`. They run in order after a successful plan
   saves `terraform.tfplan`, before the PR summary and plan artifact. A failed
   step fails the plan job.
+- `planInApply: true` makes the `main` apply job plan and apply on one runner in
+  the `prod` environment. The job uses the apply runner, OIDC role, and
+  `apply.env` and `apply.steps` options for both operations. It removes the
+  saved plan during cleanup, and the workflow emits no `tf-plan` artifact.
+  PR plans and comments still run with their plan configuration. This mode
+  cannot be combined with `postPlanSteps`.
 - `planArtifact.if` adds a GitHub Actions condition to the plan artifact upload,
   such as `github.ref == 'refs/heads/main'`. `planArtifact.retentionDays` sets the
   `actions/upload-artifact` retention period; it must be 1–90 days and is subject

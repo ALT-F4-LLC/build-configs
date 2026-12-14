@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -649,6 +650,127 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	justfile := terraformVorpalReadFile(t, "justfile")
 	if !strings.Contains(justfile, "init:\n    terraform init\n") || strings.Contains(justfile, "init-readonly:") {
 		t.Errorf("justfile must retain the existing init recipe without adding init-readonly:\n%s", justfile)
+	}
+}
+
+func TestTerraformPlanInApply(t *testing.T) {
+	for _, serialize := range []bool{false, true} {
+		t.Run("serializePlans="+strconv.FormatBool(serialize), func(t *testing.T) {
+			for _, scheduleOnly := range []bool{false, true} {
+				t.Run("schedulePlanOnly="+strconv.FormatBool(scheduleOnly), func(t *testing.T) {
+					testTerraformPlanInApply(t, serialize, scheduleOnly)
+				})
+			}
+		})
+	}
+}
+
+func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
+	t.Helper()
+	const prodInputRef = "${{ secrets.PROD_INPUT }}"
+	github := map[string]any{
+		"serializePlans": serialize,
+		"appToken":       true,
+		"privateModules": []string{"example-module"},
+		"apply": map[string]any{
+			"env":   map[string]any{"TF_VAR_prod_input": prodInputRef},
+			"steps": []any{map[string]any{"name": "Prepare prod", "run": "just prepare-prod"}},
+		},
+		"jobs": map[string]any{"apply": map[string]any{"runsOn": "custom-apply-runner"}},
+	}
+	params := map[string]any{
+		"github": github, "schedule": "0 6 * * 1", "schedulePlanOnly": scheduleOnly,
+	}
+	legacy := terraformPlanRender(t, params)
+	github["planInApply"] = true
+	jobs := terraformPlanRender(t, params)
+
+	prodCondition := "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+	if scheduleOnly {
+		prodCondition += " && github.event_name != 'schedule'"
+	}
+	wantPreview := legacy["plan"]
+	wantPreview.If = strings.TrimSuffix(wantPreview.If, " }}") + " && !(" + prodCondition + ") }}"
+	wantPreview.Steps = slices.DeleteFunc(wantPreview.Steps, func(s terraformPlanStep) bool {
+		return s.With["name"] == "tf-plan"
+	})
+	if !reflect.DeepEqual(jobs["plan"], wantPreview) ||
+		!reflect.DeepEqual(jobs["plan-comment"].Steps, legacy["plan-comment"].Steps) {
+		t.Error("expected existing preview and PR comment behavior apart from production routing and tf-plan transfer")
+	}
+	for job, spec := range jobs {
+		for _, step := range spec.Steps {
+			if step.With["name"] == "tf-plan" {
+				t.Errorf("job %s still transfers the tf-plan artifact (%s)", job, step.Uses)
+			}
+		}
+	}
+
+	apply := jobs["apply"]
+	environment := terraformCIParseWorkflow(t).Jobs["apply"].Environment.Name
+	wantApplyIf := "${{ " + prodCondition + " && " + terraformPlanChecksPassed + " }}"
+	if apply.If != wantApplyIf || apply.Needs.Value != "check" || environment != "prod" {
+		t.Errorf("apply routing = %q, needs %q, environment %q; want %q after check in prod",
+			apply.If, apply.Needs.Value, environment, wantApplyIf)
+	}
+	if apply.RunsOn != "custom-apply-runner" || apply.Concurrency != legacy["apply"].Concurrency ||
+		!maps.Equal(apply.Permissions, legacy["apply"].Permissions) || apply.Env["TF_VAR_prod_input"] != prodInputRef {
+		t.Error("apply changed the runner, concurrency, permissions or environment inputs")
+	}
+	role, _ := terraformPlanFindStep(apply, func(s terraformPlanStep) bool {
+		return strings.HasPrefix(s.Uses, "aws-actions/configure-aws-credentials@") &&
+			strings.HasSuffix(s.With["role-to-assume"], "-demo-apply")
+	})
+	last := role
+	if role < 0 {
+		t.Fatal("production job is missing the apply role")
+	}
+	for _, command := range []string{"just prepare-prod", "just init", "just validate", "just plan", "just apply", "rm -f -- terraform.tfplan"} {
+		index, step := terraformPlanFindStep(apply, func(s terraformPlanStep) bool { return s.Run == command })
+		if index <= last {
+			t.Fatalf("apply step %q has index %d, expected after %d", command, index, last)
+		}
+		last = index
+		switch command {
+		case "just init":
+			if !strings.Contains(step.Env["GIT_CONFIG_KEY_0"], "steps.module-token.outputs.token") {
+				t.Error("protected init is missing private module authentication")
+			}
+		case "just plan", "just apply":
+			if step.If != "" || step.Shell != terraformCIVorpalShell ||
+				step.Env["GITHUB_TOKEN"] != "${{ steps.generate-token.outputs.token }}" {
+				t.Errorf("protected %q should require prior success and use the apply GitHub token and Vorpal shell: %+v", command, step)
+			}
+		case "rm -f -- terraform.tfplan":
+			if step.If != "always()" || step.Shell != "bash" {
+				t.Errorf("cleanup must use Bash and run even after failure: %+v", step)
+			}
+		}
+	}
+}
+
+func TestTerraformPlanInApplyRejectsPostPlanSteps(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := Config{Name: "demo", Template: TerraformName, Parameters: map[string]any{
+		"github": map[string]any{
+			"planInApply":   true,
+			"postPlanSteps": []any{map[string]any{"name": "Guard", "run": "just no-destroy"}},
+		},
+	}}
+	tpl, err := cfg.GetTemplater()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "parameters.github.planInApply cannot be combined with parameters.github.postPlanSteps"
+	if err := tpl.Render(); err == nil || err.Error() != want {
+		t.Fatalf("Render error = %v, want %q", err, want)
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("invalid config wrote files: %v", entries)
 	}
 }
 

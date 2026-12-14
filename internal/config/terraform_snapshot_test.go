@@ -31,6 +31,16 @@ func TestTerraformSnapshot(t *testing.T) {
 			},
 		},
 		{
+			name:   "protected plan and apply",
+			golden: "terraform-plan-in-apply.golden",
+			config: func() TerraformConfig {
+				cfg := NewTerraformConfig(Config{Name: "example", Template: TerraformName})
+				cfg.GitHub.PlanInApply = true
+				cfg.GitHub.SerializePlans = true
+				return cfg
+			},
+		},
+		{
 			name:   "schedule env",
 			golden: "terraform-full.golden",
 			config: func() TerraformConfig {
