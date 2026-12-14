@@ -53,14 +53,14 @@ secret-scan: sync
         exit 1
     fi
     jq -e 'type == "object" and (.results | type == "object")' .secrets.baseline > /dev/null
-    # Load scan settings without applying CLI defaults or rewriting the baseline.
+    # Git already excludes the root baseline. Passing filename would exclude nested ones too.
     scan=$(cat <<'PY'
     import json
     import sys
 
     from detect_secrets.core import baseline
 
-    baseline.load(baseline.load_from_file(".secrets.baseline"), filename=".secrets.baseline")
+    baseline.load(baseline.load_from_file(".secrets.baseline"))
     secrets = baseline.create(*sys.argv[1:])
     json.dump({"results": secrets.json()}, sys.stdout)
     PY

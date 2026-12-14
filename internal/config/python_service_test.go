@@ -66,7 +66,7 @@ func TestPythonServiceOptInChecks(t *testing.T) {
 	for _, want := range []string{
 		"gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD .",
 		`uv run --no-sync python -c "$scan" "$@" > "$report"`,
-		`baseline.load(baseline.load_from_file(".secrets.baseline"), filename=".secrets.baseline")`,
+		`baseline.load(baseline.load_from_file(".secrets.baseline"))`,
 		"--slurpfile baseline .secrets.baseline",
 		"uv run --no-sync pytest -m pg -v -n 0\n",
 	} {
@@ -138,6 +138,12 @@ exit 2
 	}
 	if output, err := runScan(); err == nil || !bytes.Contains(output, []byte("1 new detect-secrets finding(s)")) {
 		t.Errorf("new finding should fail the scan: %v\n%s", err, output)
+	}
+	if err := os.WriteFile("tests/.secrets.baseline", fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := runScan(); err == nil || !bytes.Contains(output, []byte("2 new detect-secrets finding(s)")) {
+		t.Errorf("a nested baseline should also be scanned: %v\n%s", err, output)
 	}
 	got, err := os.ReadFile(".secrets.baseline")
 	if err != nil {
