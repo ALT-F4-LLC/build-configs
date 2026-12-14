@@ -75,6 +75,45 @@ func TestPythonServiceOptInChecks(t *testing.T) {
 	}
 }
 
+func TestPythonServiceValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*PythonServiceConfig)
+	}{
+		{"command", func(c *PythonServiceConfig) { c.Python.Command = "bad command" }},
+		{"untagged-tool", func(c *PythonServiceConfig) { c.Vorpal.ExtraTools = []string{"ffmpeg"} }},
+		{"invalid-tool", func(c *PythonServiceConfig) { c.Vorpal.ExtraTools = []string{"a/b/c:1"} }},
+		{"required-migrations-without-postgres", func(c *PythonServiceConfig) {
+			c.Checks.Postgres = false
+			c.Checks.RequireMigrationTests = true
+		}},
+		{"module", func(c *PythonServiceConfig) { c.Python.Module = "service; echo nope" }},
+		{"runtime-file", func(c *PythonServiceConfig) { c.Python.RuntimeFiles = []string{"../service.toml"} }},
+		{"missing-image-repository", func(c *PythonServiceConfig) { c.Image.Repository = "" }},
+		{"unpinned-rootfs", func(c *PythonServiceConfig) { c.Python.RootfsImage = "docker.io/library/postgres:18" }},
+		{"check-role", func(c *PythonServiceConfig) { c.Checks.RoleARN = "publish" }},
+		{"make-with-baseline", func(c *PythonServiceConfig) {
+			c.Checks.UseMake = true
+			c.Checks.DetectSecretsBaseline = true
+		}},
+		{"make-with-required-migrations", func(c *PythonServiceConfig) {
+			c.Checks.UseMake = true
+			c.Checks.RequireMigrationTests = true
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewPythonServiceConfig(Config{Name: "example"})
+			cfg.Image.Repository = "example/worker"
+			cfg.Image.RoleARN = "arn:aws:iam::677459762413:role/publish"
+			cfg.Python.RootfsImage = "docker.io/library/postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
+			tc.change(&cfg)
+			if err := cfg.validate(); err == nil {
+				t.Fatal("invalid configuration was accepted")
+			}
+		})
+	}
+}
+
 func TestPythonServiceMediaSnapshot(t *testing.T) {
 	cfg, err := New("testdata/python-service-media.yaml")
 	if err != nil {
@@ -138,44 +177,5 @@ func TestPythonServiceMakeWithoutPostgres(t *testing.T) {
 			strings.Contains(content, "postgres") || strings.Contains(content, "PG_TEST_DSN") {
 			t.Errorf("expected regular Make tests without Postgres in %s", path)
 		}
-	}
-}
-
-func TestPythonServiceValidation(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		change func(*PythonServiceConfig)
-	}{
-		{"command", func(c *PythonServiceConfig) { c.Python.Command = "bad command" }},
-		{"untagged-tool", func(c *PythonServiceConfig) { c.Vorpal.ExtraTools = []string{"ffmpeg"} }},
-		{"invalid-tool", func(c *PythonServiceConfig) { c.Vorpal.ExtraTools = []string{"a/b/c:1"} }},
-		{"required-migrations-without-postgres", func(c *PythonServiceConfig) {
-			c.Checks.Postgres = false
-			c.Checks.RequireMigrationTests = true
-		}},
-		{"module", func(c *PythonServiceConfig) { c.Python.Module = "service; echo nope" }},
-		{"runtime-file", func(c *PythonServiceConfig) { c.Python.RuntimeFiles = []string{"../service.toml"} }},
-		{"missing-image-repository", func(c *PythonServiceConfig) { c.Image.Repository = "" }},
-		{"unpinned-rootfs", func(c *PythonServiceConfig) { c.Python.RootfsImage = "docker.io/library/postgres:18" }},
-		{"check-role", func(c *PythonServiceConfig) { c.Checks.RoleARN = "publish" }},
-		{"make-with-baseline", func(c *PythonServiceConfig) {
-			c.Checks.UseMake = true
-			c.Checks.DetectSecretsBaseline = true
-		}},
-		{"make-with-required-migrations", func(c *PythonServiceConfig) {
-			c.Checks.UseMake = true
-			c.Checks.RequireMigrationTests = true
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := NewPythonServiceConfig(Config{Name: "example"})
-			cfg.Image.Repository = "example/worker"
-			cfg.Image.RoleARN = "arn:aws:iam::677459762413:role/publish"
-			cfg.Python.RootfsImage = "docker.io/library/postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
-			tc.change(&cfg)
-			if err := cfg.validate(); err == nil {
-				t.Fatal("invalid configuration was accepted")
-			}
-		})
 	}
 }
