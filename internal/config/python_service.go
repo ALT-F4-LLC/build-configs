@@ -25,8 +25,10 @@ type PythonServiceConfig struct {
 		RootfsImage  string   `json:"rootfsImage,omitempty" yaml:"rootfsImage,omitempty"`
 	} `json:"python,omitempty" yaml:"python,omitempty"`
 	Checks struct {
-		UseMake bool   `json:"useMake,omitempty" yaml:"useMake,omitempty"`
-		RoleARN string `json:"roleArn,omitempty" yaml:"roleArn,omitempty"`
+		UseMake               bool   `json:"useMake,omitempty" yaml:"useMake,omitempty"`
+		RoleARN               string `json:"roleArn,omitempty" yaml:"roleArn,omitempty"`
+		DetectSecretsBaseline bool   `json:"detectSecretsBaseline,omitempty" yaml:"detectSecretsBaseline,omitempty"`
+		RequireMigrationTests bool   `json:"requireMigrationTests,omitempty" yaml:"requireMigrationTests,omitempty"`
 	} `json:"checks,omitempty" yaml:"checks,omitempty"`
 }
 
@@ -94,6 +96,9 @@ func (c PythonServiceConfig) validate() error {
 	}
 	if c.Checks.RoleARN != "" && !goServiceRoleARNPattern.MatchString(c.Checks.RoleARN) {
 		return fmt.Errorf("checks.roleArn %q must be an IAM role ARN", c.Checks.RoleARN)
+	}
+	if c.Checks.UseMake && (c.Checks.DetectSecretsBaseline || c.Checks.RequireMigrationTests) {
+		return fmt.Errorf("checks.detectSecretsBaseline and checks.requireMigrationTests require the generated checks (checks.useMake must be false)")
 	}
 	return c.Image.validate()
 }

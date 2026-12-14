@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -46,6 +47,32 @@ func TestPythonServiceSnapshots(t *testing.T) {
 	}
 }
 
+func TestPythonServiceOptInChecks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := NewPythonServiceConfig(Config{Name: "example"})
+	cfg.Checks.DetectSecretsBaseline = true
+	cfg.Checks.RequireMigrationTests = true
+	if err := cfg.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	content, err := os.ReadFile("justfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	justfile := string(content)
+	for _, want := range []string{
+		"gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD .",
+		"uv run --no-sync detect-secrets scan",
+		"--slurpfile baseline .secrets.baseline",
+		"uv run --no-sync pytest -m pg -v -n 0\n",
+	} {
+		if !strings.Contains(justfile, want) {
+			t.Errorf("opt-in checks must generate %q", want)
+		}
+	}
+}
+
 func TestPythonServiceValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -57,6 +84,14 @@ func TestPythonServiceValidation(t *testing.T) {
 		{"missing-image-repository", func(c *PythonServiceConfig) { c.Image.Repository = "" }},
 		{"unpinned-rootfs", func(c *PythonServiceConfig) { c.Python.RootfsImage = "docker.io/library/postgres:18" }},
 		{"check-role", func(c *PythonServiceConfig) { c.Checks.RoleARN = "publish" }},
+		{"make-with-baseline", func(c *PythonServiceConfig) {
+			c.Checks.UseMake = true
+			c.Checks.DetectSecretsBaseline = true
+		}},
+		{"make-with-required-migrations", func(c *PythonServiceConfig) {
+			c.Checks.UseMake = true
+			c.Checks.RequireMigrationTests = true
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := NewPythonServiceConfig(Config{Name: "example"})
