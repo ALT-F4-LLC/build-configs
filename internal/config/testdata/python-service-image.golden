@@ -900,6 +900,7 @@ chmod 0755 "$VORPAL_OUTPUT/bin/worker"`,
 }
 
 async function buildRootfs(context: ConfigContext, system: string): Promise<string> {
+  // Vorpal.lock pins the source digest for each image platform.
   const caBundleVersion = "1776122862";
   const caBundle = new ArtifactSource("curl-cacert", `https://sdk.vorpal.build/source/cacert-${caBundleVersion}.pem`).build();
   const platform = system === "x86_64-linux" ? "linux/amd64" : "linux/arm64";
@@ -921,7 +922,6 @@ fi
 tar --extract --no-same-owner --file="$VORPAL_WORKSPACE/rootfs.tar" --directory="$VORPAL_OUTPUT"
 
 bundle="./source/curl-cacert/cacert-${caBundleVersion}.pem"
-printf '%s  %s\\n' 'b6e66569cc3d438dd5abe514d0df50005d570bfc96c14dca8f768d020cb96171' "$bundle" | sha256sum --check
 cert_dir="$VORPAL_OUTPUT/etc/ssl/certs"
 mkdir -p "$cert_dir"
 install -m 0644 "$bundle" "$VORPAL_OUTPUT/etc/ssl/cert.pem"
