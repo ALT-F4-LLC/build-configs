@@ -259,10 +259,10 @@ visibility: public
   particular job. A job override wins over the repository runner, which wins
   over the visibility default. The legacy `altf4llc` runner remains available;
   it already carries Vorpal.
-- `public` runs every job on `ubuntu-latest`. A GitHub-hosted runner has no
-  Vorpal, so each job installs a checksum-pinned GitHub CLI and starts
-  `ALT-F4-LLC/setup-vorpal-action`, pinned to Vorpal 0.6.0, before any step
-  that runs through the Vorpal shell. The step selects the
+- `public` defaults to `ubuntu-latest`. The `ubuntu-latest` and
+  `ubuntu-latest-arm64` runners provide `gh` for Vorpal release attestation.
+  Each job starts `ALT-F4-LLC/setup-vorpal-action`, pinned to Vorpal 0.6.0,
+  before any step that runs through the Vorpal shell. The step selects the
   `altf4llc-vorpal-registry` S3 registry, because the local registry a fresh
   runner starts holds none of the tool aliases the development environment
   fetches. A registry needs AWS credentials, which come from GitHub OIDC and
@@ -280,12 +280,13 @@ visibility: public
   keep the session for the whole job, so a job longer than the role's maximum
   session (one hour by default) loses registry access. Every job builds the
   development environment cold.
-- The `altf4llc-k8s` and `altf4llc-k8s-arm64` runners use EKS Pod Identity,
-  not a GitHub OIDC AWS role, for the Vorpal registry. Their setup step passes
-  `AWS_REGION: us-west-2`, installs `gh` for release attestation, and does not
-  grant `id-token: write` solely for Vorpal. The setup action supports x64 and
-  aarch64, but consumer Vorpal lockfiles must also include `aarch64-linux`
-  before an ARM64 Vorpal build is supported.
+- The `altf4llc-k8s` and `altf4llc-k8s-arm64` runner images provide `gh` and
+  use EKS Pod Identity for the Vorpal registry. Their setup step passes
+  `AWS_REGION: us-west-2` and needs no `id-token: write` for Vorpal.
+  The setup action supports x64 and aarch64. ARM64 Vorpal builds require
+  `aarch64-linux` in the consumer's Vorpal lockfile.
+- For other runner labels that require Vorpal setup, the workflow installs a
+  checksum-pinned GitHub CLI before starting the setup action.
 - TypeScript deployment jobs use the runner's AWS CLI directly; Kubernetes
   runners install `awscli` for these jobs, while hosted and legacy runners use
   their existing AWS CLI installations.
@@ -359,6 +360,12 @@ package-metadata refresh options together.
   shell and may set their own `env`. They run in order after a successful plan
   saves `terraform.tfplan`, before the PR summary and plan artifact. A failed
   step fails the plan job.
+- `planInApply: true` makes the `main` apply job plan and apply on one runner in
+  the `prod` environment. The job uses the apply runner, OIDC role, and
+  `apply.env` and `apply.steps` options for both operations. It removes the
+  saved plan during cleanup, and the workflow emits no `tf-plan` artifact.
+  PR plans and comments still run with their plan configuration. This mode
+  cannot be combined with `postPlanSteps`.
 - `planArtifact.if` adds a GitHub Actions condition to the plan artifact upload,
   such as `github.ref == 'refs/heads/main'`. `planArtifact.retentionDays` sets the
   `actions/upload-artifact` retention period; it must be 1–90 days and is subject
@@ -367,8 +374,8 @@ package-metadata refresh options together.
   The plan artifact can contain state and variable values, so restrict access
   and retention accordingly. See
   [upload-artifact retention](https://github.com/actions/upload-artifact#retention-period).
-- `serializePlans: true` puts every plan in `tf-lock` and keeps Terraform's
-  state lock enabled. The default remains one lock-free plan per pull request.
+- `serializePlans: true` queues every plan in `tf-lock` with Terraform's state
+  lock enabled. Per-PR and non-main dispatch groups move to workflow level.
 
 Set `parameters.renovateEksAddons: true` to generate `.github/renovate-eks.json`
 for annotated EKS add-on pins in Terraform files. Point the self-hosted
@@ -408,11 +415,15 @@ The scheduled plan uses `-detailed-exitcode`, so changes fail the plan job
 and an empty plan passes. Scheduled plans still use the `tf-lock` concurrency
 group and keep the Terraform state lock.
 
-The plan job takes a concurrency group per pull request, `tf-plan-<number>`,
-and runs `just plan -lock=false` on pull requests, so a pull request's plan
-never waits for another pull request's plan or for an apply. Pushes and manual
-runs share `tf-lock` with every apply and keep the state lock. The justfile
-`plan` recipe forwards its arguments to `terraform plan`.
+A workflow-level `tf-production` queue holds each `main` run through plan and
+apply. Jobs that retain the Terraform state lock share the `tf-lock` job queue.
+Both queues use `queue: max` to allow up to 100 waiting entries.
+
+By default, plans on pull requests and manual dispatches outside `main` run
+`just plan -lock=false`. Pull request plans use `tf-plan-<number>`, and manual
+plans outside `main` use `tf-dispatch-<ref>` with the full ref. These groups
+keep only the newest pending entry. The justfile `plan` recipe forwards its
+arguments to `terraform plan`.
 
 On pull requests the plan job also renders a summary table of the resource
 changes with `jq`, and posts it with the full plan as one comment, which later
