@@ -12,7 +12,7 @@ import (
 )
 
 func TestPythonServiceSnapshots(t *testing.T) {
-	for _, name := range []string{"default", "image"} {
+	for _, name := range []string{"default", "image", "image-alias-rootfs"} {
 		t.Run(name, func(t *testing.T) {
 			fixture, err := filepath.Abs(filepath.Join("testdata", "python-service-"+name))
 			if err != nil {
