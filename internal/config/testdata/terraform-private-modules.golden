@@ -78,6 +78,14 @@ on:
       - main
   workflow_dispatch:
 
+# Hold the production group from the start of the workflow through apply.
+concurrency:
+  group: >-
+    ${{ github.ref == 'refs/heads/main' && 'tf-production'
+    || format('tf-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+  queue: ${{ github.ref == 'refs/heads/main' && 'max' || 'single' }}
+
 jobs:
   check:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -85,26 +93,6 @@ jobs:
       contents: read
     runs-on: altf4llc-k8s
     steps:
-    - name: Install GitHub CLI
-      env:
-        GH_CLI_VERSION: 2.106.0
-        GH_CLI_SHA256_X64: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
-        GH_CLI_SHA256_ARM64: 5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
-      run: |
-        case "$RUNNER_ARCH" in
-          X64) arch=amd64; expected_sha256="$GH_CLI_SHA256_X64" ;;
-          ARM64) arch=arm64; expected_sha256="$GH_CLI_SHA256_ARM64" ;;
-          *) echo "::error::Unsupported runner architecture: $RUNNER_ARCH"; exit 1 ;;
-        esac
-        archive="gh_${GH_CLI_VERSION}_linux_${arch}.tar.gz"
-        curl --fail --location --silent --show-error \
-          "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}" \
-          --output "$RUNNER_TEMP/$archive"
-        printf '%s  %s\n' "$expected_sha256" "$RUNNER_TEMP/$archive" | sha256sum --check -
-        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-        mkdir -p "$RUNNER_TEMP/gh-bin"
-        install -m 0755 "$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh" "$RUNNER_TEMP/gh-bin/gh"
-        echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
     - uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
       env:
         AWS_REGION: us-west-2
@@ -125,7 +113,11 @@ jobs:
   plan:
     concurrency:
       cancel-in-progress: false
-      group: ${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number) || 'tf-lock' }}
+      group: >-
+        ${{ github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number)
+        || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('tf-dispatch-{0}', github.ref)
+        || 'tf-lock' }}
+      queue: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && 'single' || 'max' }}
     # A same-repository PR can still report a stale plan after failed checks.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.check.result == 'success' || (github.event_name == 'pull_request' && needs.check.result == 'failure')) }}
     needs:
@@ -136,27 +128,6 @@ jobs:
       pull-requests: write
     runs-on: altf4llc-k8s
     steps:
-    - name: Install GitHub CLI
-      if: needs.check.result == 'success'
-      env:
-        GH_CLI_VERSION: 2.106.0
-        GH_CLI_SHA256_X64: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
-        GH_CLI_SHA256_ARM64: 5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
-      run: |
-        case "$RUNNER_ARCH" in
-          X64) arch=amd64; expected_sha256="$GH_CLI_SHA256_X64" ;;
-          ARM64) arch=arm64; expected_sha256="$GH_CLI_SHA256_ARM64" ;;
-          *) echo "::error::Unsupported runner architecture: $RUNNER_ARCH"; exit 1 ;;
-        esac
-        archive="gh_${GH_CLI_VERSION}_linux_${arch}.tar.gz"
-        curl --fail --location --silent --show-error \
-          "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}" \
-          --output "$RUNNER_TEMP/$archive"
-        printf '%s  %s\n' "$expected_sha256" "$RUNNER_TEMP/$archive" | sha256sum --check -
-        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-        mkdir -p "$RUNNER_TEMP/gh-bin"
-        install -m 0755 "$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh" "$RUNNER_TEMP/gh-bin/gh"
-        echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
     - uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
       if: needs.check.result == 'success'
       env:
@@ -200,9 +171,8 @@ jobs:
     - run: just validate
       if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
-    # Pull request plans skip the state lock, so they never queue behind
-    # another plan or an apply. Pushes and manual runs keep it.
-    - run: just plan ${{ github.event_name == 'pull_request' && '-lock=false' || '' }}
+    # Pull request and non-main manual plans bypass the state lock.
+    - run: just plan ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && '-lock=false' || '' }}
       if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
     - if: github.event_name == 'pull_request' && needs.check.result == 'success'
@@ -319,6 +289,7 @@ jobs:
     concurrency:
       cancel-in-progress: false
       group: tf-lock
+      queue: max
     environment:
       name: prod
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main') }}
@@ -328,26 +299,6 @@ jobs:
       id-token: write
     runs-on: altf4llc-k8s
     steps:
-    - name: Install GitHub CLI
-      env:
-        GH_CLI_VERSION: 2.106.0
-        GH_CLI_SHA256_X64: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
-        GH_CLI_SHA256_ARM64: 5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
-      run: |
-        case "$RUNNER_ARCH" in
-          X64) arch=amd64; expected_sha256="$GH_CLI_SHA256_X64" ;;
-          ARM64) arch=arm64; expected_sha256="$GH_CLI_SHA256_ARM64" ;;
-          *) echo "::error::Unsupported runner architecture: $RUNNER_ARCH"; exit 1 ;;
-        esac
-        archive="gh_${GH_CLI_VERSION}_linux_${arch}.tar.gz"
-        curl --fail --location --silent --show-error \
-          "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}" \
-          --output "$RUNNER_TEMP/$archive"
-        printf '%s  %s\n' "$expected_sha256" "$RUNNER_TEMP/$archive" | sha256sum --check -
-        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-        mkdir -p "$RUNNER_TEMP/gh-bin"
-        install -m 0755 "$RUNNER_TEMP/gh_${GH_CLI_VERSION}_linux_${arch}/bin/gh" "$RUNNER_TEMP/gh-bin/gh"
-        echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
     - uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
       env:
         AWS_REGION: us-west-2
