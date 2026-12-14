@@ -49,9 +49,24 @@ func (c ManifestCIConfig) CheckHelmRender() bool {
 }
 
 func (c ManifestCIConfig) Render() error {
+	data := struct {
+		ManifestCIConfig
+		SetupVorpalAction    string
+		VorpalVersion        string
+		VorpalRegistryBucket string
+		GitHubCLIVersion     string
+		GitHubCLISHA256X64   string
+	}{
+		ManifestCIConfig:     c,
+		SetupVorpalAction:    setupVorpalAction,
+		VorpalVersion:        hostedVorpalVersion,
+		VorpalRegistryBucket: hostedVorpalRegistryBucket,
+		GitHubCLIVersion:     githubCLIVersion,
+		GitHubCLISHA256X64:   githubCLISHA256X64,
+	}
 	files, err := templates.RenderTemplates(templates.RenderMap{
 		templates.ManifestCITemplates: {".github/workflows/ci.yaml"},
-	}, c)
+	}, data)
 	if err != nil {
 		return err
 	}
