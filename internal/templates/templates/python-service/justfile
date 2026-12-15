@@ -55,12 +55,25 @@ secret-scan: sync
         exit 1
     fi
     jq -e 'type == "object" and (.results | type == "object")' .secrets.baseline > /dev/null
+    # Git already excludes the root baseline. Passing filename would exclude nested ones too.
+    scan=$(cat <<'PY'
+    import json
+    import sys
+
+    from detect_secrets.core import baseline
+
+    baseline.load(baseline.load_from_file(".secrets.baseline"))
+    secrets = baseline.create(*sys.argv[1:])
+    json.dump({"results": secrets.json()}, sys.stdout)
+    PY
+    )
     xargs -0 bash -c '
         scratch=$1
-        shift
+        scan=$2
+        shift 2
         report=$(mktemp "$scratch/report.XXXXXX") || exit 1
-        uv run --no-sync detect-secrets scan -- "$@" > "$report"
-    ' _ "$scratch" < "$scratch/files"
+        uv run --no-sync python -c "$scan" "$@" > "$report"
+    ' _ "$scratch" "$scan" < "$scratch/files"
     count=$(jq -s --slurpfile baseline .secrets.baseline '
         def findings:
             .results | to_entries[] | .key as $file |

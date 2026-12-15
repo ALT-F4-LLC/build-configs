@@ -1,0 +1,6 @@
+name: example-worker
+template: python-service
+parameters:
+  image:
+    repository: example/worker
+    roleArn: arn:aws:iam::677459762413:role/publish
