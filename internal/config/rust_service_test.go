@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -62,6 +63,19 @@ func TestRustServiceProofPublishGates(t *testing.T) {
 	var proof visibilityWorkflow
 	if err := yaml.Unmarshal(workflow, &proof); err != nil {
 		t.Fatal(err)
+	}
+
+	// The isolated proof must activate the same environment as generated CI.
+	var isolatedCheck bool
+	for _, step := range proof.Jobs["package-image"].Steps {
+		if strings.Contains(step.Run, "vorpal build --path "+cfg.DevEnvironment()) &&
+			strings.Contains(step.Run, "docker run") &&
+			strings.Contains(step.Run, "just check") {
+			isolatedCheck = true
+		}
+	}
+	if !isolatedCheck {
+		t.Fatal("expected a container check using the generated Rust dev environment")
 	}
 
 	generated := visibilityRender(t, cfg, ".github/workflows/ci.yaml")

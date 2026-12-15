@@ -343,10 +343,13 @@ package-all:
 // out of generation.
 
 import {
+  Artifact,
   ConfigContext,
   Rust,
   RustDevelopmentEnvironment,
   SYSTEMS,
+  getSystemStr,
+  shell,
 } from "@altf4llc/vorpal-sdk";
 
 const shellArtifact = "example-service-dev";
@@ -365,13 +368,53 @@ function buildBinary(context: ConfigContext, systems: string[]): Promise<string>
     .build(context);
 }
 
+// Linux shell steps have linux-vorpal first on PATH. Expose just its native
+// tools in the dev environment, without replacing the host shell or libc.
+async function linuxToolchain(context: ConfigContext, system: string): Promise<string> {
+  const script = `root=$(dirname "$(dirname "$(command -v gcc)")")
+test -x "$root/usr/bin/ld"
+mkdir -p "$VORPAL_OUTPUT/bin"
+cd "$VORPAL_OUTPUT/bin"
+printf '#!/bin/bash\\nset -eu\\nroot=%q\\n' "$root" > tool
+cat >> tool <<'EOF'
+name=$(basename "$0")
+bin=$(dirname "$0")
+loader=("$root"/usr/lib/ld-linux-*.so.*)
+program="$root/usr/bin/$name"
+case "$name" in
+  cc|gcc|c++|g++)
+    # GCC also launches compiler passes and binutils as separate processes.
+    set -- -B"$bin/" --sysroot="$root" -B"$root/usr/lib/" "$@"
+    ;;
+  cc1|cc1plus|collect2)
+    programs=("$root"/usr/libexec/gcc/*/*/"$name")
+    program=\${programs[0]}
+    if [[ "$name" == collect2 ]]; then
+      # Build scripts and test binaries must run against the same libc.
+      set -- "$@" --dynamic-linker="$loader" -rpath "$root/usr/lib"
+    fi
+    ;;
+esac
+exec "$loader" --library-path "$root/usr/lib" "$program" "$@"
+EOF
+chmod +x tool
+for name in cc gcc c++ g++ cc1 cc1plus collect2 as ld ar ranlib nm; do
+  ln -s tool "$name"
+done`;
+  const step = await shell(context, [], [], script, []);
+  return new Artifact(`${shellArtifact}-toolchain`, [step], [system]).build(context);
+}
+
 async function main(): Promise<void> {
   const context = ConfigContext.create();
   const target = context.getArtifactName();
 
   if (target === shellArtifact) {
+    const system = getSystemStr(context.getSystem());
+    const tools = system.endsWith("-linux") ? [await linuxToolchain(context, system)] : [];
     await new RustDevelopmentEnvironment(shellArtifact, SYSTEMS)
       .withArtifacts([
+        ...tools,
         await context.fetchArtifactAlias("jq:1.8.1"),
         await context.fetchArtifactAlias("just:1.45.0"),
       ])
