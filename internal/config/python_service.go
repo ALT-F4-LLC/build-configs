@@ -131,6 +131,13 @@ func (c PythonServiceConfig) validate() error {
 		if err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("just.importLocal requires a regular justfile.local file with the repository recipes")
 		}
+		output, err := os.Stat("justfile")
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("inspect justfile: %w", err)
+		}
+		if err == nil && os.SameFile(output, info) {
+			return fmt.Errorf("just.importLocal requires justfile and justfile.local to be separate files")
+		}
 	}
 	return c.Image.validate()
 }
