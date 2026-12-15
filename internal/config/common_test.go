@@ -1,12 +1,27 @@
 package config
 
 import (
+	"maps"
 	"slices"
 	"testing"
 	"text/template"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
 )
+
+func assertServiceConcurrency(t *testing.T, workflow visibilityWorkflow, service string) {
+	t.Helper()
+	// Only main pushes need a slot for each SHA. PRs and release tags keep one pending run per ref.
+	want := map[string]any{
+		"group":              service + "-${{ github.repository }}-${{ github.ref }}",
+		"cancel-in-progress": false,
+		"queue":              "${{ github.ref == 'refs/heads/main' && 'max' || 'single' }}",
+	}
+	got, ok := workflow.Concurrency.(map[string]any)
+	if !ok || !maps.Equal(got, want) {
+		t.Errorf("workflow concurrency = %+v, want %+v", workflow.Concurrency, want)
+	}
+}
 
 // The render map is a Go map, so a file listed under two template sets is
 // written by whichever set iterates last. Every output path must be listed

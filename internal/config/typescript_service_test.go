@@ -430,12 +430,7 @@ func TestTypeScriptServiceWorkflowPermissionsAndPublishGate(t *testing.T) {
 			}
 		}
 	}
-	concurrency, ok := wf.Concurrency.(map[string]any)
-	group, _ := concurrency["group"].(string)
-	cancelInProgress, _ := concurrency["cancel-in-progress"].(bool)
-	if !ok || !strings.Contains(group, "github.ref") || cancelInProgress {
-		t.Errorf("workflow concurrency = %+v, want same-ref serialization without cancellation", wf.Concurrency)
-	}
+	assertServiceConcurrency(t, wf, TypeScriptServiceName)
 }
 
 func TestTypeScriptServicePublicWorkflowUsesRegistryOIDCAndNativeARM64(t *testing.T) {

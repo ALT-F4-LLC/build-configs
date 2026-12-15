@@ -14,5 +14,6 @@ on:
 concurrency:
   group: rust-service-${{"{{"}} github.repository {{"}}"}}-${{"{{"}} github.ref {{"}}"}}
   cancel-in-progress: false
+  queue: ${{"{{"}} github.ref == 'refs/heads/main' && 'max' || 'single' {{"}}"}}
 
 {{ template "service-ci-jobs" . -}}
