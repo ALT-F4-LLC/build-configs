@@ -950,7 +950,10 @@ parameters:
   For a hand-written Justfile, run `git mv justfile justfile.local` before
   generating. Generation requires that file and imports it from the generated
   `justfile`. Use distinct recipe names to avoid collisions with generated
-  checks. Run `just --list` to see both sets of recipes.
+  checks. Imported settings apply to all recipes. Keep local setup inside
+  the recipes that need it. With this import enabled, CI runs Just with
+  `--no-dotenv` so checks can run without a local `.env` file.
+  Run `just --list` to see both sets of recipes.
 
 Set `parameters.image.repository` and `parameters.image.roleArn` to use the
 shared ECR publisher. CI builds native amd64 and arm64 images and publishes
