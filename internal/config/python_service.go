@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
@@ -119,6 +120,13 @@ func (c PythonServiceConfig) validate() error {
 		}
 	}
 	if c.Just.ImportLocal {
+		ignored, err := templates.GetIgnoredFiles(".")
+		if err != nil {
+			return fmt.Errorf("read .bcignore: %w", err)
+		}
+		if slices.Contains(ignored, "justfile") {
+			return fmt.Errorf("just.importLocal requires removing justfile from .bcignore")
+		}
 		info, err := os.Stat("justfile.local")
 		if err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("just.importLocal requires a regular justfile.local file with the repository recipes")

@@ -205,6 +205,21 @@ func TestPythonServiceValidation(t *testing.T) {
 	}
 }
 
+func TestPythonServiceIgnoredJustfile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := NewPythonServiceConfig(Config{Name: "editor"})
+	cfg.Just.ImportLocal = true
+	if err := os.WriteFile("justfile.local", []byte("transcode:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".bcignore", []byte("./justfile\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Render(); err == nil || !strings.Contains(err.Error(), ".bcignore") {
+		t.Fatalf("expected ignored justfile error, got %v", err)
+	}
+}
+
 func TestPythonServiceMediaSnapshot(t *testing.T) {
 	cfg, err := New("testdata/python-service-media.yaml")
 	if err != nil {

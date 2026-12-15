@@ -948,7 +948,8 @@ parameters:
 - `just.importLocal` defaults to `false`. Before enabling it, move your
   repository recipes into a tracked `justfile.local` at the repository root.
   For a hand-written Justfile, run `git mv justfile justfile.local` before
-  generating. Generation requires that file and imports it from the generated
+  generating. Remove `justfile` from `.bcignore` if listed.
+  Generation requires the local file and imports it from the generated
   `justfile`. Use distinct recipe names to avoid collisions with generated
   checks. Imported settings apply to all recipes. Keep local setup inside
   the recipes that need it. With this import enabled, CI runs Just with
