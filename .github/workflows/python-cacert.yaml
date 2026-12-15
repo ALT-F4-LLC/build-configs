@@ -1,0 +1,26 @@
+name: Update Python CA snapshot
+
+on:
+  push:
+    branches: [devin/eng-750-python-cacert]
+
+permissions: {}
+
+jobs:
+  update:
+    if: github.repository == 'ALT-F4-LLC/build-configs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Request repository-scoped update permissions
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.ALTF4LLC_GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Check access without publishing
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls?per_page=1" --silent
