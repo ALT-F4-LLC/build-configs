@@ -190,7 +190,7 @@ func TestTerraformEntraExampleSnapshot(t *testing.T) {
 	_, upload := terraformPlanFindStep(workflow.Jobs["plan"], func(s terraformPlanStep) bool {
 		return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == "tf-plan"
 	})
-	if want := terraformPlanChecksPassed + " && (github.ref == 'refs/heads/main')"; upload.If != want {
+	if want := terraformPlanAllowed + " && (github.ref == 'refs/heads/main')"; upload.If != want {
 		t.Errorf("Entra plan artifact if = %q, want %q", upload.If, want)
 	}
 	if upload.With["retention-days"] != "1" {

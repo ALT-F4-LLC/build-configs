@@ -7,6 +7,7 @@
 {{- $prodPlan = printf "%s && github.event_name != 'schedule'" $prodPlan -}}
 {{- end -}}
 {{- $checksPassed := "needs.check.result == 'success'" -}}
+{{- $planAllowed := .PlanAllowed -}}
 {{- $prCheckFailed := "github.event_name == 'pull_request' && needs.check.result == 'failure'" -}}
 {{- $main := "github.ref == 'refs/heads/main'" -}}
 {{- $pullRequest := "github.event_name == 'pull_request'" -}}
@@ -97,8 +98,9 @@ jobs:
     {{- end }}
     needs:
     - check
-    {{- if .GitHub.SerializePlans }}
     outputs:
+      current: ${{"{{"}} steps.before-plan.outputs.result {{"}}"}}
+    {{- if .GitHub.SerializePlans }}
       summary-artifact-id: ${{"{{"}} steps.upload-comment-summary.outputs.artifact-id {{"}}"}}
       summary-rendered: ${{"{{"}} steps.render-plan-summary.outcome == 'success' {{"}}"}}
       summary-attempt: ${{"{{"}} github.run_attempt {{"}}"}}
@@ -173,15 +175,16 @@ jobs:
     - run: just validate
       if: {{ $checksPassed }}
       shell: bash .github/vorpal-shell.sh {0}
+    {{- template "terraform-main-head" "before-plan" }}
 {{- if not .GitHub.SerializePlans }}
     # Pull request and non-main manual plans bypass the state lock.
 {{- end }}
     - run: {{ .PlanCommand $lockFreePlan }}
-      if: {{ $checksPassed }}
+      if: {{ $planAllowed }}
       shell: bash .github/vorpal-shell.sh {0}
 {{- range .GitHub.PostPlanSteps }}
     - name: {{ $.YAMLQuote .Name }}
-      if: {{ $checksPassed }}
+      if: {{ $planAllowed }}
       run: {{ $.YAMLQuote .Run }}
       shell: bash .github/vorpal-shell.sh {0}
       {{- if .Env }}
@@ -371,6 +374,7 @@ jobs:
     {{- end }}
 
   apply:
+    {{- $canProceed := "github.event_name == 'schedule' || steps.prepare-apply.outputs.result == 'true'" }}
     concurrency:
       cancel-in-progress: false
       group: tf-lock
@@ -387,7 +391,7 @@ jobs:
     if: ${{"{{"}} {{ $prodPlan }} && {{ $checksPassed }} {{"}}"}}
     needs: check
     {{- else }}
-    if: ${{"{{"}} (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main'){{ if .SchedulePlanOnly }} && github.event_name != 'schedule'{{ end }} {{"}}"}}
+    if: ${{"{{"}} (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main') && {{ if .SchedulePlanOnly }}github.event_name != 'schedule' && needs.plan.outputs.current == 'true'{{ else }}(github.event_name == 'schedule' || needs.plan.outputs.current == 'true'){{ end }} {{"}}"}}
     needs: plan
     {{- end }}
     permissions:
@@ -425,15 +429,23 @@ jobs:
       with:
         persist-credentials: false
     {{- if not .GitHub.PlanInApply }}
+    {{- template "terraform-main-head" "prepare-apply" }}
     - uses: actions/download-artifact@v8
+      if: {{ $canProceed }}
       with:
         name: tf-plan
     {{- end }}
     - run: aws sts get-caller-identity
+      {{- if not $.GitHub.PlanInApply }}
+      if: {{ $canProceed }}
+      {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
 {{- range .GitHub.Apply.Steps }}
     - name: {{ $.YAMLQuote .Name }}
       run: {{ $.YAMLQuote .Run }}
+      {{- if not $.GitHub.PlanInApply }}
+      if: {{ $canProceed }}
+      {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
       {{- if .Env }}
       env:
@@ -451,18 +463,25 @@ jobs:
         GIT_CONFIG_KEY_1: url.https://x-access-token:${{"{{"}} steps.module-token.outputs.token {{"}}"}}@github.com/.insteadOf
         GIT_CONFIG_VALUE_1: 'ssh://git@github.com/'
       {{- end }}
+      {{- if not $.GitHub.PlanInApply }}
+      if: {{ $canProceed }}
+      {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
     {{- if .GitHub.PlanInApply }}
     - run: just validate
       shell: bash .github/vorpal-shell.sh {0}
+    {{- template "terraform-main-head" "prepare-apply" }}
     - run: just plan
+      if: {{ $canProceed }}
       {{- if .GitHub.AppToken }}
       env:
         GITHUB_TOKEN: ${{"{{"}} steps.generate-token.outputs.token {{"}}"}}
       {{- end }}
       shell: bash .github/vorpal-shell.sh {0}
     {{- end }}
+    {{- template "terraform-main-head" "before-apply" }}
     - run: just apply
+      if: github.event_name == 'schedule' || steps.before-apply.outputs.result == 'true'
       {{- if .GitHub.AppToken }}
       env:
         GITHUB_TOKEN: ${{"{{"}} steps.generate-token.outputs.token {{"}}"}}
@@ -474,13 +493,26 @@ jobs:
       run: rm -f -- terraform.tfplan
       shell: bash
     {{- end }}
+{{- define "terraform-main-head" }}
+    - name: Check current main revision
+      id: {{ . }}
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'{{ if eq . "before-apply" }} && steps.prepare-apply.outputs.result == 'true'{{ end }}
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
+{{- end }}
 {{- define "terraform-plan-artifact" }}
-{{- $checksPassed := "needs.check.result == 'success'" }}
     - uses: actions/upload-artifact@v7
 {{- if .GitHub.PlanArtifact.If }}
-      if: {{ .YAMLQuote (.GitHub.PlanArtifact.AfterChecks $checksPassed) }}
+      if: {{ .YAMLQuote (.GitHub.PlanArtifact.AfterChecks .PlanAllowed) }}
 {{- else }}
-      if: {{ $checksPassed }}
+      if: {{ .PlanAllowed }}
 {{- end }}
       with:
         name: tf-plan
