@@ -25,5 +25,17 @@ jobs:
           registry-backend-s3-bucket: altf4llc-vorpal-registry
           version: 0.6.0
       - uses: actions/checkout@v7
-      - run: just test
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+      - name: Install detect-secrets for the Python service recipe test
+        run: |
+          python -m venv "$RUNNER_TEMP/secret-scan"
+          "$RUNNER_TEMP/secret-scan/bin/python" -m pip install detect-secrets==1.5.0
+      - name: Run Go tests and require the baseline filter regression to pass
         shell: bash .github/vorpal-shell.sh {0}
+        run: |
+          set -o pipefail
+          export PATH="$RUNNER_TEMP/secret-scan/bin:$PATH"
+          GOFLAGS=-v just test | tee "$RUNNER_TEMP/go-tests.log"
+          grep -F -- '--- PASS: TestPythonServiceSecretScanHonorsBaselineFilters (' "$RUNNER_TEMP/go-tests.log"
