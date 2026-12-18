@@ -1483,7 +1483,9 @@ assert.equal(await check("b".repeat(40)), false);
 await assert.rejects(check(null), /unavailable/);
 await assert.rejects(check(""));
 `
-	if out, err := exec.Command("bun", "-e", program).CombinedOutput(); err != nil {
+	cmd := exec.Command("bun", "-")
+	cmd.Stdin = strings.NewReader(program)
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("main head lookup: %v: %s", err, out)
 	}
 }
