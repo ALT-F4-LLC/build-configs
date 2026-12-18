@@ -79,6 +79,7 @@ func TestRustServiceProofPublishGates(t *testing.T) {
 	}
 
 	generated := visibilityRender(t, cfg, ".github/workflows/ci.yaml")
+	assertServiceConcurrency(t, generated, RustServiceName)
 	const mainOnly = "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
 	for _, name := range []string{"push-amd64", "push-arm64", "merge"} {
 		job := generated.Jobs[name]
