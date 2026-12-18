@@ -132,6 +132,11 @@ func (c TerraformConfig) DevTools() []string {
 	return resolveTools(defaults, c.Vorpal.Tools, c.Vorpal.ExcludeTools)
 }
 
+// PlanAllowed gates plan, post-plan hooks and saved plan uploads together.
+func (TerraformConfig) PlanAllowed() string {
+	return "needs.check.result == 'success' && (github.ref != 'refs/heads/main' || github.event_name == 'schedule' || steps.before-plan.outputs.result == 'true')"
+}
+
 // PlanCommand renders the plan flags for lock-free plans and scheduled drift checks.
 func (c TerraformConfig) PlanCommand(lockFreeCondition string) string {
 	command := "just plan"

@@ -419,6 +419,12 @@ A workflow-level `tf-production` queue holds each `main` run through plan and
 apply. Jobs that retain the Terraform state lock share the `tf-lock` job queue.
 Both queues use `queue: max` to allow up to 100 waiting entries.
 
+For pushes and manual dispatches on `main`, the workflow checks the live
+branch head before planning, downloading a saved plan and applying. A
+superseded revision logs a notice and skips the remaining Terraform work.
+A failed lookup fails the job. Apply-only retries check the head again.
+Scheduled runs bypass these checks.
+
 By default, plans on pull requests and manual dispatches outside `main` run
 `just plan -lock=false`. Pull request plans use `tf-plan-<number>`, and manual
 plans outside `main` use `tf-dispatch-<ref>` with the full ref. These groups
