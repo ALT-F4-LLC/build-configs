@@ -1442,3 +1442,34 @@ func TestTerraformAppTokenStepInPlanAndApply(t *testing.T) {
 		}
 	}
 }
+
+func TestTerraformMainHeadLookup(t *testing.T) {
+	jobs := terraformPlanRender(t, nil)
+	_, guard := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return s.ID == "before-plan"
+	})
+	if guard.With["script"] == "" {
+		t.Fatal("missing main head lookup")
+	}
+	program := `
+const assert = require("node:assert/strict");
+const context = {repo: {owner: "example", repo: "infra"}, sha: "a".repeat(40)};
+async function check(sha) {
+  const getRef = async args => {
+    assert.deepEqual(args, {...context.repo, ref: "heads/main"});
+    if (sha === null) throw Error("unavailable");
+    return {data: {object: {sha}}};
+  };
+  const github = {rest: {git: {getRef}}};
+  const core = {notice: message => assert.match(message, /superseded/)};
+  ` + guard.With["script"] + `
+}
+assert.equal(await check(context.sha), true);
+assert.equal(await check("b".repeat(40)), false);
+await assert.rejects(check(null), /unavailable/);
+await assert.rejects(check(""));
+`
+	if out, err := exec.Command("bun", "-e", program).CombinedOutput(); err != nil {
+		t.Fatalf("main head lookup: %v: %s", err, out)
+	}
+}
