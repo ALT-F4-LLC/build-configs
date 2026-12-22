@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -171,6 +172,12 @@ func TestPythonServiceValidation(t *testing.T) {
 		change func(*PythonServiceConfig)
 	}{
 		{"command", func(c *PythonServiceConfig) { c.Python.Command = "bad command" }},
+		{"untagged-tool", func(c *PythonServiceConfig) { c.Vorpal.ExtraTools = []string{"ffmpeg"} }},
+		{"invalid-tool", func(c *PythonServiceConfig) { c.Vorpal.ExtraTools = []string{"a/b/c:1"} }},
+		{"required-migrations-without-postgres", func(c *PythonServiceConfig) {
+			c.Checks.Postgres = false
+			c.Checks.RequireMigrationTests = true
+		}},
 		{"module", func(c *PythonServiceConfig) { c.Python.Module = "service; echo nope" }},
 		{"runtime-file", func(c *PythonServiceConfig) { c.Python.RuntimeFiles = []string{"../service.toml"} }},
 		{"missing-image-repository", func(c *PythonServiceConfig) { c.Image.Repository = "" }},
@@ -195,5 +202,109 @@ func TestPythonServiceValidation(t *testing.T) {
 				t.Fatal("invalid configuration was accepted")
 			}
 		})
+	}
+}
+
+func TestPythonServiceIgnoredJustfile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := NewPythonServiceConfig(Config{Name: "editor"})
+	cfg.Just.ImportLocal = true
+	if err := os.WriteFile("justfile.local", []byte("transcode:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".bcignore", []byte("./justfile\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Render(); err == nil || !strings.Contains(err.Error(), ".bcignore") {
+		t.Fatalf("expected ignored justfile error, got %v", err)
+	}
+}
+
+func TestPythonServiceLinkedJustfile(t *testing.T) {
+	for name, link := range map[string]func(string, string) error{"symlink": os.Symlink, "hardlink": os.Link} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			cfg := NewPythonServiceConfig(Config{Name: "editor"})
+			cfg.Just.ImportLocal = true
+			const recipe = "transcode:\n    ffmpeg -version\n"
+			if err := os.WriteFile("justfile.local", []byte(recipe), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := link("justfile.local", "justfile"); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.Render(); err == nil || !strings.Contains(err.Error(), "separate files") {
+				t.Fatalf("expected linked justfile error, got %v", err)
+			}
+			if got, err := os.ReadFile("justfile.local"); err != nil || string(got) != recipe {
+				t.Fatalf("local recipe changed: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestPythonServiceMediaSnapshot(t *testing.T) {
+	cfg, err := New("testdata/python-service-media.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl, err := cfg.GetTemplater()
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden, err := filepath.Abs("testdata/python-service-media.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	const recipe = "transcode:\n    ffmpeg -version\n"
+	if err := os.WriteFile("justfile", []byte(recipe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := tpl.Render(); err == nil {
+		t.Fatal("expected missing justfile.local to fail before overwriting recipes")
+	}
+	if err := os.Rename("justfile", "justfile.local"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := tpl.Render(); err != nil {
+			t.Fatal(err)
+		}
+		terraformModuleCompareGolden(t, golden, terraformModuleSnapshot(t, root))
+	}
+	if _, err := exec.LookPath("just"); err != nil {
+		t.Skip("recipe discovery requires just")
+	}
+	output, err := exec.Command("just", "--summary").CombinedOutput()
+	if err != nil {
+		t.Fatalf("just --summary: %v: %s", err, output)
+	}
+	for _, name := range []string{"check", "test", "transcode"} {
+		if !slices.Contains(strings.Fields(string(output)), name) {
+			t.Errorf("missing recipe %s in %s", name, output)
+		}
+	}
+}
+
+func TestPythonServiceMakeWithoutPostgres(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := NewPythonServiceConfig(Config{Name: "example"})
+	cfg.Checks.UseMake = true
+	cfg.Checks.Postgres = false
+	if err := cfg.Render(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"justfile", ".github/workflows/ci.yaml"} {
+		data, err := os.ReadFile(path) //nolint:gosec // fixed generated files
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(data)
+		if !strings.Contains(content, "make test\n") || strings.Contains(content, "test-migrate") ||
+			strings.Contains(content, "postgres") || strings.Contains(content, "PG_TEST_DSN") {
+			t.Errorf("expected regular Make tests without Postgres in %s", path)
+		}
 	}
 }
