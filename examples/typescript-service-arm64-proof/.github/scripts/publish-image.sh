@@ -134,4 +134,3 @@ case "${1:-}" in
   merge) shift; merge_image "$@" ;;
   *) printf 'usage: %s {validate|push|merge} ...\n' "$0" >&2; exit 2 ;;
 esac
-# ENG-798 dry-run drift check
