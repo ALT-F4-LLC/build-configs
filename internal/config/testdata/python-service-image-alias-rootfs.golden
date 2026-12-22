@@ -73,6 +73,10 @@ image_tag() {
         printf 'Git release tag must not end with reserved architecture suffix (-amd64 or -arm64): %s\n' "$tag" >&2
         return 1
       fi
+      if [[ "$tag" =~ ^[0-9a-f]{7}$ ]]; then
+        printf 'Git release tag %s is reserved for 7-character commit SHA image tags\n' "$tag" >&2
+        return 1
+      fi
       ;;
     refs/heads/main) tag="${GITHUB_SHA:0:7}" ;;
     *) printf 'unsupported publishing ref: %s\n' "${GITHUB_REF:-<unset>}" >&2; return 1 ;;
