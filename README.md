@@ -925,6 +925,22 @@ fail the check.
 Set `parameters.checks.requireMigrationTests: true` to fail the migration
 check when pytest collects no tests. Both options require the generated checks.
 
+Set `parameters.checks.ignoreVulns` to exempt individual vulnerabilities
+through a given UTC date. Each entry requires a CVE, GHSA, or PYSEC `id`,
+a last day (`until`, in YYYY-MM-DD format), and a non-empty `reason`.
+The generated scan still fails on every other vulnerability, and the
+exception expires automatically after its last day. This option requires
+`checks.useMake: false` (the default).
+
+```yaml
+parameters:
+  checks:
+    ignoreVulns:
+      - id: CVE-2026-1234
+        until: "2027-01-15"
+        reason: The affected feature is not used; update and remove this when fixed.
+```
+
 For a project with local media recipes and no database, these three options
 can be enabled independently:
 
