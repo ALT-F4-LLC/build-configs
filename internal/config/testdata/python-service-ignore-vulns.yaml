@@ -4,7 +4,7 @@ parameters:
   checks:
     ignoreVulns:
       - id: CVE-2026-137940
-        until: "2027-01-15"
+        until: 2027-01-15
         reason: ImageMath is not used; update Pillow and remove this when fixed.
       - id: GHSA-2345-cfgh-jmpq
         until: "2027-01-14"

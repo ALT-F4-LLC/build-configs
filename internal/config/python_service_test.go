@@ -196,6 +196,55 @@ func TestPythonServiceVulnerabilityExceptionValidation(t *testing.T) {
 	}
 }
 
+func TestPythonServiceVulnerabilityExceptionYAMLDate(t *testing.T) {
+	for _, tc := range []struct {
+		name, until string
+		valid       bool
+	}{
+		{"unquoted date", "2027-01-15", true},
+		{"quoted date", `"2027-01-15"`, true},
+		{"non-midnight timestamp", "2027-01-15T01:00:00Z", false},
+		{"non-UTC midnight", "2027-01-15T00:00:00+01:00", false},
+		{"invalid midnight date", "2027-02-29T00:00:00Z", false},
+		{"missing date", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg Config
+			if err := yaml.Unmarshal([]byte(`name: example
+template: python-service
+parameters:
+  checks:
+    ignoreVulns:
+      - id: CVE-2026-137940
+        reason: unused feature
+        until: `+tc.until+"\n"), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			tpl, err := cfg.GetTemplater()
+			if err != nil {
+				t.Fatal(err)
+			}
+			python, ok := tpl.(PythonServiceConfig)
+			if !ok {
+				t.Fatalf("expected PythonServiceConfig, got %T", tpl)
+			}
+			err = python.validate()
+			if !tc.valid {
+				if err == nil || !strings.Contains(err.Error(), ".until") {
+					t.Fatalf("expected invalid expiry error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := python.Checks.IgnoreVulns[0].Until; got != "2027-01-15" {
+				t.Errorf("expected normalized expiry date, got %q", got)
+			}
+		})
+	}
+}
+
 func TestPythonServiceSecretScanHonorsBaselineFilters(t *testing.T) {
 	for _, tool := range []string{"detect-secrets", "git", "jq", "just", "python"} {
 		if _, err := exec.LookPath(tool); err != nil {

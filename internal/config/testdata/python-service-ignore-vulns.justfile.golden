@@ -15,7 +15,7 @@ vuln-scan: sync
     set -euo pipefail
     export LC_ALL=C
     today=$(date -u +%Y-%m-%d)
-    args=()
+    args=(--vulnerability-service pypi)
     # CVE-2026-137940 through 2027-01-15 (UTC): "ImageMath is not used; update Pillow and remove this when fixed."
     if [[ "$today" < '2027-01-15' || "$today" == '2027-01-15' ]]; then
         printf '%s\n' 'vuln-scan: ignoring CVE-2026-137940 through 2027-01-15 (UTC)'
@@ -26,7 +26,7 @@ vuln-scan: sync
         printf '%s\n' 'vuln-scan: ignoring GHSA-2345-cfgh-jmpq through 2027-01-14 (UTC)'
         args+=(--ignore-vuln 'GHSA-2345-cfgh-jmpq')
     fi
-    uv run --no-sync pip-audit --vulnerability-service pypi "${args[@]}"
+    uv run --no-sync pip-audit "${args[@]}"
 
 lint: sync
     uv run --no-sync ruff check .

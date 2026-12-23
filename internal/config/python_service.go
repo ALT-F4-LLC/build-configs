@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -25,6 +26,15 @@ type PythonVulnerabilityException struct {
 	ID     string `json:"id" yaml:"id"`
 	Until  string `json:"until" yaml:"until"`
 	Reason string `json:"reason" yaml:"reason"`
+}
+
+func (e *PythonVulnerabilityException) UnmarshalJSON(data []byte) error {
+	type exception PythonVulnerabilityException
+	if err := json.Unmarshal(data, (*exception)(e)); err != nil {
+		return err
+	}
+	e.Until = strings.TrimSuffix(e.Until, "T00:00:00Z")
+	return nil
 }
 
 func (e PythonVulnerabilityException) JustReason() string {
