@@ -33,7 +33,23 @@ sync:
     uv sync --locked
 
 vuln-scan: sync
+{{- if .Checks.IgnoreVulns }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    today=$(date -u +%Y-%m-%d)
+    args=(--vulnerability-service pypi)
+{{- range .Checks.IgnoreVulns }}
+    # {{ .ID }} through {{ .Until }} (UTC): {{ .JustReason }}
+    if [[ "$today" < '{{ .Until }}' || "$today" == '{{ .Until }}' ]]; then
+        printf '%s\n' 'vuln-scan: ignoring {{ .ID }} through {{ .Until }} (UTC)'
+        args+=(--ignore-vuln '{{ .ID }}')
+    fi
+{{- end }}
+    uv run --no-sync pip-audit "${args[@]}"
+{{- else }}
     uv run --no-sync pip-audit --vulnerability-service pypi
+{{- end }}
 
 lint: sync
     uv run --no-sync ruff check .

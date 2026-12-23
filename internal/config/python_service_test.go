@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,6 +75,173 @@ func TestPythonServiceOptInChecks(t *testing.T) {
 		if !strings.Contains(justfile, want) {
 			t.Errorf("opt-in checks must generate %q", want)
 		}
+	}
+}
+
+func TestPythonServiceVulnerabilityScan(t *testing.T) {
+	cfg, err := New("testdata/python-service-ignore-vulns.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl, err := cfg.GetTemplater()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/python-service-ignore-vulns.justfile.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := tpl.Render(); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile("justfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(content, want) {
+		t.Fatalf("rendered justfile differs from golden:\ngot:\n%s\nwant:\n%s", content, want)
+	}
+
+	if _, err := exec.LookPath("just"); err != nil {
+		t.Skip("vulnerability scan recipe test requires just")
+	}
+	bin := t.TempDir()
+	writeVorpalShellTestExecutable(t, filepath.Join(bin, "date"), `#!/bin/sh
+test "$*" = '-u +%Y-%m-%d' || exit 2
+printf '%s\n' "$TEST_TODAY"
+`)
+	writeVorpalShellTestExecutable(t, filepath.Join(bin, "uv"), `#!/bin/sh
+if [ "$*" = 'sync --locked' ]; then exit 0; fi
+test "$1 $2 $3 $4 $5" = 'run --no-sync pip-audit --vulnerability-service pypi' || exit 2
+shift 5
+ignored_ids=
+args="$*"
+while [ "$#" -gt 0 ]; do
+    test "$1" = --ignore-vuln && test "$#" -ge 2 || exit 2
+    ignored_ids="$ignored_ids $2"
+    shift 2
+done
+set -f
+for finding in $TEST_FINDINGS; do
+    case " $ignored_ids " in
+        *" $finding "*) ;;
+        *) printf 'pip-audit found %s\n' "$finding"; exit 1 ;;
+    esac
+done
+printf 'pip-audit args: %s\n' "$args"
+`)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const target = "CVE-2026-137940"
+	const other = "PYSEC-2026-1"
+	for _, tc := range []struct {
+		name, today, findings, want string
+		wantFailure                 bool
+	}{
+		{"before expiry", "2027-01-14", target, "pip-audit args: --ignore-vuln " + target + " --ignore-vuln GHSA-2345-cfgh-jmpq", false},
+		{"on last day", "2027-01-15", target, "pip-audit args: --ignore-vuln " + target + "\n", false},
+		{"unrelated finding", "2027-01-15", target + " " + other, "pip-audit found " + other, true},
+		{"after expiry", "2027-01-16", target, "pip-audit found " + target, true},
+		{"no active exceptions", "2027-01-16", "", "pip-audit args: \n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TEST_TODAY", tc.today)
+			t.Setenv("TEST_FINDINGS", tc.findings)
+			output, err := exec.Command("just", "vuln-scan").CombinedOutput()
+			var exitErr *exec.ExitError
+			if tc.wantFailure {
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+					t.Fatalf("expected finding to fail scan: %v\n%s", err, output)
+				}
+			} else if err != nil {
+				t.Fatalf("scan should pass: %v\n%s", err, output)
+			}
+			if !strings.Contains(string(output), tc.want) {
+				t.Errorf("expected %q in scan output:\n%s", tc.want, output)
+			}
+		})
+	}
+}
+
+func TestPythonServiceVulnerabilityExceptionValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, until, reason, wantError string
+		useMake                            bool
+	}{
+		{"CVE", "CVE-2026-137940", "2028-02-29", "unused feature", "", false},
+		{"GHSA", "GHSA-rr9w-vmjp-9cg9", "2027-01-15", "unused feature", "", false},
+		{"PYSEC", "PYSEC-2026-1", "2027-01-15", "unused feature", "", false},
+		{"missing id", "", "2027-01-15", "unused feature", ".id", false},
+		{"invalid id", "CVE-2026-1", "2027-01-15", "unused feature", ".id", false},
+		{"missing until", "CVE-2026-137940", "", "unused feature", ".until", false},
+		{"invalid date", "CVE-2026-137940", "2027-02-29", "unused feature", ".until", false},
+		{"invalid date format", "CVE-2026-137940", "2027-01-5", "unused feature", ".until", false},
+		{"missing reason", "CVE-2026-137940", "2027-01-15", "", ".reason", false},
+		{"blank reason", "CVE-2026-137940", "2027-01-15", " \t", ".reason", false},
+		{"make checks", "CVE-2026-137940", "2027-01-15", "unused feature", "checks.useMake", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewPythonServiceConfig(Config{Name: "example"})
+			cfg.Checks.UseMake = tc.useMake
+			cfg.Checks.IgnoreVulns = []PythonVulnerabilityException{{ID: tc.id, Until: tc.until, Reason: tc.reason}}
+			err := cfg.validate()
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Errorf("want validation error mentioning %q, got %v", tc.wantError, err)
+			}
+		})
+	}
+}
+
+func TestPythonServiceVulnerabilityExceptionYAMLDate(t *testing.T) {
+	for _, tc := range []struct {
+		name, until string
+		valid       bool
+	}{
+		{"unquoted date", "2027-01-15", true},
+		{"quoted date", `"2027-01-15"`, true},
+		{"non-midnight timestamp", "2027-01-15T01:00:00Z", false},
+		{"non-UTC midnight", "2027-01-15T00:00:00+01:00", false},
+		{"invalid midnight date", "2027-02-29T00:00:00Z", false},
+		{"missing date", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg Config
+			if err := yaml.Unmarshal([]byte(`name: example
+template: python-service
+parameters:
+  checks:
+    ignoreVulns:
+      - id: CVE-2026-137940
+        reason: unused feature
+        until: `+tc.until+"\n"), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			tpl, err := cfg.GetTemplater()
+			if err != nil {
+				t.Fatal(err)
+			}
+			python, ok := tpl.(PythonServiceConfig)
+			if !ok {
+				t.Fatalf("expected PythonServiceConfig, got %T", tpl)
+			}
+			err = python.validate()
+			if !tc.valid {
+				if err == nil || !strings.Contains(err.Error(), ".until") {
+					t.Fatalf("expected invalid expiry error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := python.Checks.IgnoreVulns[0].Until; got != "2027-01-15" {
+				t.Errorf("expected normalized expiry date, got %q", got)
+			}
+		})
 	}
 }
 
