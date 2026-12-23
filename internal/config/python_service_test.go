@@ -87,7 +87,7 @@ func TestPythonServiceVulnerabilityScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden, err := filepath.Abs("testdata/python-service-ignore-vulns.justfile.golden")
+	want, err := os.ReadFile("testdata/python-service-ignore-vulns.justfile.golden")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,9 @@ func TestPythonServiceVulnerabilityScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	terraformModuleCompareGolden(t, golden, content)
+	if !bytes.Equal(content, want) {
+		t.Fatalf("rendered justfile differs from golden:\ngot:\n%s\nwant:\n%s", content, want)
+	}
 
 	if _, err := exec.LookPath("just"); err != nil {
 		t.Skip("vulnerability scan recipe test requires just")
