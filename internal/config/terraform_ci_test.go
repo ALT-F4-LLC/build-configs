@@ -131,7 +131,7 @@ func TestTerraformWorkflowJobsRunOnConfiguredRunner(t *testing.T) {
 			t.Errorf("job %s env = %v, want %v", name, got, wantEnv)
 		}
 	}
-	if got, want := wf.Jobs["apply"].If, "${{ ("+terraformCIForkGuard+") && (github.ref == 'refs/heads/main') }}"; got != want {
+	if got, want := wf.Jobs["apply"].If, "${{ ("+terraformCIForkGuard+") && (github.ref == 'refs/heads/main') && (github.event_name == 'schedule' || needs.plan.outputs.current == 'true') }}"; got != want {
 		t.Errorf("job apply if =\n  %q\nwant\n  %q", got, want)
 	}
 }
@@ -175,7 +175,7 @@ func TestTerraformWorkflowJobConditionsCarryForkGuard(t *testing.T) {
 	want := map[string]string{
 		"check": "${{ " + terraformCIForkGuard + " }}",
 		"plan":  "${{ !cancelled() && (" + terraformCIForkGuard + ") && (" + terraformPlanChecksPassed + " || (github.event_name == 'pull_request' && needs.check.result == 'failure')) }}",
-		"apply": "${{ (" + terraformCIForkGuard + ") && (github.ref == 'refs/heads/main') }}",
+		"apply": "${{ (" + terraformCIForkGuard + ") && (github.ref == 'refs/heads/main') && (github.event_name == 'schedule' || needs.plan.outputs.current == 'true') }}",
 	}
 	for name, cond := range want {
 		if got := wf.Jobs[name].If; got != cond {

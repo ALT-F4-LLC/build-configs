@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	terraformPlanAllowed      = "needs.check.result == 'success' && (github.ref != 'refs/heads/main' || github.event_name == 'schedule' || steps.before-plan.outputs.result == 'true')"
 	terraformPlanChecksPassed = "needs.check.result == 'success'"
 	terraformPRPlanGroup      = "github.event_name == 'pull_request' && format('tf-plan-{0}', github.event.pull_request.number)"
 	terraformDispatchGroup    = "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('tf-dispatch-{0}', github.ref)"
@@ -128,7 +129,7 @@ func TestTerraformSerializePlansKeepsFailedChecksOutOfStateLock(t *testing.T) {
 	planArtifact, deploy := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
 		return s.With["name"] == "tf-plan"
 	})
-	if want := terraformPlanChecksPassed + " && (github.ref == 'refs/heads/main')"; deploy.If != want {
+	if want := terraformPlanAllowed + " && (github.ref == 'refs/heads/main')"; deploy.If != want {
 		t.Errorf("deployment artifact condition = %q, want %q", deploy.If, want)
 	}
 	summaryArtifact, upload := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
@@ -140,7 +141,7 @@ func TestTerraformSerializePlansKeepsFailedChecksOutOfStateLock(t *testing.T) {
 		t.Errorf("comment handoff must follow the deployment artifact and carry only successfully rendered text: %+v", upload)
 	}
 	if i, _ := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Uses, "actions/github-script@")
+		return strings.HasPrefix(s.Uses, "actions/github-script@") && s.ID != "before-plan" && s.ID != "after-plan"
 	}); i >= 0 {
 		t.Error("serialized plan still writes comments under tf-lock")
 	}
@@ -175,6 +176,7 @@ func TestTerraformSerializedPlanCommentPublisher(t *testing.T) {
 		t.Errorf("plan permissions = %v, want only the existing checkout and role-assumption permissions", plan.Permissions)
 	}
 	if !maps.Equal(plan.Outputs, map[string]string{
+		"current":             "${{ steps.after-plan.outputs.result }}",
 		"summary-artifact-id": "${{ steps.upload-comment-summary.outputs.artifact-id }}",
 		"summary-rendered":    "${{ steps.render-plan-summary.outcome == 'success' }}",
 		"summary-attempt":     "${{ github.run_attempt }}",
@@ -294,7 +296,7 @@ func TestTerraformPostPlanSteps(t *testing.T) {
 			}
 			steps := plan.Steps[planIndex+1 : summaryIndex]
 			for _, step := range steps {
-				if step.If != terraformPlanChecksPassed || step.Shell != "bash .github/vorpal-shell.sh {0}" {
+				if step.If != terraformPlanAllowed || step.Shell != "bash .github/vorpal-shell.sh {0}" {
 					t.Errorf("post-plan step %q must require successful checks and use the Vorpal shell: %+v", step.Name, step)
 				}
 			}
@@ -539,13 +541,13 @@ func TestTerraformScheduledPlanOnly(t *testing.T) {
 			if plan.Run != tc.wantPlan {
 				t.Errorf("plan command = %q, want %q", plan.Run, tc.wantPlan)
 			}
-			if plan.If != terraformPlanChecksPassed || plan.Shell != terraformCIVorpalShell {
+			if plan.If != terraformPlanAllowed || plan.Shell != terraformCIVorpalShell {
 				t.Errorf("plan must keep the check condition and Vorpal shell: %+v", plan)
 			}
 			if got := jobs["plan"].Concurrency.Group; got != tc.wantGroup {
 				t.Errorf("plan concurrency group = %q, want %q", got, tc.wantGroup)
 			}
-			wantApply := "${{ (" + terraformCIForkGuard + ") && (github.ref == 'refs/heads/main') && github.event_name != 'schedule' }}"
+			wantApply := "${{ (" + terraformCIForkGuard + ") && (github.ref == 'refs/heads/main') && github.event_name != 'schedule' && needs.plan.outputs.current == 'true' }}"
 			if got := jobs["apply"].If; got != wantApply {
 				t.Errorf("apply condition = %q, want %q", got, wantApply)
 			}
@@ -601,8 +603,8 @@ func TestTerraformPlanArtifactTransfersLockForReadOnlyApply(t *testing.T) {
 	if uploadIndex < 0 {
 		t.Fatal("plan job has no tf-plan artifact upload")
 	}
-	if upload.If != terraformPlanChecksPassed {
-		t.Errorf("default plan artifact if = %q, want %q", upload.If, terraformPlanChecksPassed)
+	if upload.If != terraformPlanAllowed {
+		t.Errorf("default plan artifact if = %q, want %q", upload.If, terraformPlanAllowed)
 	}
 	if _, ok := upload.With["retention-days"]; ok {
 		t.Errorf("default plan artifact has retention-days %q, want repository default", upload.With["retention-days"])
@@ -692,9 +694,21 @@ func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
 	wantPreview := legacy["plan"]
 	wantPreview.If = strings.TrimSuffix(wantPreview.If, " }}") + " && !(" + prodCondition + ") }}"
 	wantPreview.Steps = slices.DeleteFunc(wantPreview.Steps, func(s terraformPlanStep) bool {
-		return s.With["name"] == "tf-plan"
+		return s.With["name"] == "tf-plan" || s.ID == "after-plan"
 	})
-	if !reflect.DeepEqual(jobs["plan"], wantPreview) ||
+	wantPreview.Outputs = maps.Clone(wantPreview.Outputs)
+	wantPreview.Outputs["current"] = "${{ steps.before-plan.outputs.result }}"
+	gotPreview := jobs["plan"]
+	var gotNeeds, wantNeeds []string
+	if err := gotPreview.Needs.Decode(&gotNeeds); err != nil {
+		t.Fatalf("decode plan needs: %v", err)
+	}
+	if err := wantPreview.Needs.Decode(&wantNeeds); err != nil {
+		t.Fatalf("decode legacy plan needs: %v", err)
+	}
+	// yaml.Node records source positions, which the check job's lookup shifts.
+	gotPreview.Needs, wantPreview.Needs = yaml.Node{}, yaml.Node{}
+	if !slices.Equal(gotNeeds, wantNeeds) || !reflect.DeepEqual(gotPreview, wantPreview) ||
 		!reflect.DeepEqual(jobs["plan-comment"].Steps, legacy["plan-comment"].Steps) {
 		t.Error("expected existing preview and PR comment behavior apart from production routing and tf-plan transfer")
 	}
@@ -708,7 +722,11 @@ func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
 
 	apply := jobs["apply"]
 	environment := terraformCIParseWorkflow(t).Jobs["apply"].Environment.Name
-	wantApplyIf := "${{ " + prodCondition + " && " + terraformPlanChecksPassed + " }}"
+	stillHead := "(github.event_name == 'schedule' || needs.check.outputs.current == 'true')"
+	if scheduleOnly {
+		stillHead = "needs.check.outputs.current == 'true'"
+	}
+	wantApplyIf := "${{ " + prodCondition + " && " + terraformPlanChecksPassed + " && " + stillHead + " }}"
 	if apply.If != wantApplyIf || apply.Needs.Value != "check" || environment != "prod" {
 		t.Errorf("apply routing = %q, needs %q, environment %q; want %q after check in prod",
 			apply.If, apply.Needs.Value, environment, wantApplyIf)
@@ -737,7 +755,11 @@ func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
 				t.Error("protected init is missing private module authentication")
 			}
 		case "just plan", "just apply":
-			if step.If != "" || step.Shell != terraformCIVorpalShell ||
+			guard := "prepare-apply"
+			if command == "just apply" {
+				guard = "before-apply"
+			}
+			if step.If != "github.event_name == 'schedule' || steps."+guard+".outputs.result == 'true'" || step.Shell != terraformCIVorpalShell ||
 				step.Env["GITHUB_TOKEN"] != "${{ steps.generate-token.outputs.token }}" {
 				t.Errorf("protected %q should require prior success and use the apply GitHub token and Vorpal shell: %+v", command, step)
 			}
@@ -790,7 +812,7 @@ func TestTerraformPlanArtifactConditionAndRetention(t *testing.T) {
 	if upload.Uses == "" {
 		t.Fatal("plan job has no tf-plan artifact upload")
 	}
-	if want := terraformPlanChecksPassed + " && (github.ref == 'refs/heads/main')"; upload.If != want {
+	if want := terraformPlanAllowed + " && (github.ref == 'refs/heads/main')"; upload.If != want {
 		t.Errorf("plan artifact if = %q, want %q", upload.If, want)
 	}
 	if upload.With["retention-days"] != "1" {
@@ -851,7 +873,7 @@ func TestTerraformPlanCommentsOnPullRequests(t *testing.T) {
 		return strings.Contains(s.Run, "terraform show -no-color terraform.tfplan > terraform-plan.txt")
 	})
 	comment, commentStep := terraformPlanFindStep(plan, func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Uses, "actions/github-script@")
+		return strings.HasPrefix(s.Uses, "actions/github-script@") && s.ID != "before-plan"
 	})
 	planRun, _ := terraformPlanFindStep(plan, func(s terraformPlanStep) bool {
 		return strings.HasPrefix(s.Run, "just plan")
@@ -917,12 +939,24 @@ func TestTerraformPlanFailedChecksOnlyAllowComment(t *testing.T) {
 	})
 	for _, step := range jobs["plan"].Steps {
 		switch {
+		case step.ID == "after-plan":
+			if step.If != "github.ref == 'refs/heads/main' && github.event_name != 'schedule' && steps.before-plan.outputs.result == 'true'" {
+				t.Errorf("skipped plan must keep apply closed even if main returns to the run SHA: %q", step.If)
+			}
+		case step.ID == "before-plan":
+			if step.If != "github.ref == 'refs/heads/main' && github.event_name != 'schedule'" {
+				t.Errorf("unexpected main guard: %q", step.If)
+			}
+		case strings.HasPrefix(step.Run, "just plan"):
+			if step.If != terraformPlanAllowed {
+				t.Errorf("unexpected plan gate: %q", step.If)
+			}
 		case strings.HasPrefix(step.Uses, "actions/github-script@"):
 			if step.If != "github.event_name == 'pull_request' && !cancelled()" {
 				t.Errorf("comment step will not run on a failed check: %q", step.If)
 			}
 		case strings.HasPrefix(step.Uses, "actions/upload-artifact@"):
-			want := terraformPlanChecksPassed + " && (always() || github.ref == 'refs/heads/main')"
+			want := terraformPlanAllowed + " && (always() || github.ref == 'refs/heads/main')"
 			if step.If != want {
 				t.Errorf("artifact step if = %q, want %q", step.If, want)
 			}
@@ -1019,7 +1053,7 @@ func testTerraformPlanCommentRunStatus(t *testing.T, serialized bool) {
 		commentJob = "plan-comment"
 	}
 	_, step := terraformPlanFindStep(jobs[commentJob], func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Uses, "actions/github-script@")
+		return strings.HasPrefix(s.Uses, "actions/github-script@") && s.ID != "before-plan"
 	})
 	program := `
 const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
@@ -1155,7 +1189,7 @@ func TestTerraformSerializedPlanCommentKeepsNewestOverlappingRun(t *testing.T) {
 		writer = jobs["plan"]
 	}
 	_, step := terraformPlanFindStep(writer, func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Uses, "actions/github-script@")
+		return strings.HasPrefix(s.Uses, "actions/github-script@") && s.ID != "before-plan"
 	})
 	if step.With["script"] == "" {
 		t.Fatal("missing Terraform plan comment script")
@@ -1250,7 +1284,7 @@ func terraformPlanCommentMatcherJS(t *testing.T) string {
 	t.Helper()
 	jobs := terraformPlanRender(t, nil)
 	_, comment := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Uses, "actions/github-script@")
+		return strings.HasPrefix(s.Uses, "actions/github-script@") && s.ID != "before-plan"
 	})
 	script := comment.With["script"]
 	startMarker := "const findExistingPlanComment = (comments) =>"
@@ -1467,5 +1501,96 @@ func TestTerraformAppTokenStepInPlanAndApply(t *testing.T) {
 		if _, ok := step.Env["GITHUB_TOKEN"]; ok {
 			t.Errorf("plan step %d (%q) receives GITHUB_TOKEN", i, step.Run)
 		}
+	}
+}
+
+func TestTerraformMainHeadLookup(t *testing.T) {
+	jobs := terraformPlanRender(t, nil)
+	_, guard := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool {
+		return s.ID == "before-plan"
+	})
+	if guard.With["script"] == "" {
+		t.Fatal("missing main head lookup")
+	}
+	program := `
+const assert = require("node:assert/strict");
+const context = {repo: {owner: "example", repo: "infra"}, sha: "a".repeat(40)};
+async function check(sha) {
+  const getRef = async args => {
+    assert.deepEqual(args, {...context.repo, ref: "heads/main"});
+    if (sha === null) throw Error("unavailable");
+    return {data: {object: {sha}}};
+  };
+  const github = {rest: {git: {getRef}}};
+  const core = {notice: message => assert.match(message, /superseded/)};
+  ` + guard.With["script"] + `
+}
+assert.equal(await check(context.sha), true);
+assert.equal(await check("b".repeat(40)), false);
+await assert.rejects(check(null), /unavailable/);
+await assert.rejects(check(""));
+`
+	cmd := exec.Command("bun", "-")
+	cmd.Stdin = strings.NewReader(program)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("main head lookup: %v: %s", err, out)
+	}
+}
+
+func TestTerraformApplyRechecksMain(t *testing.T) {
+	for _, inline := range []bool{false, true} {
+		t.Run("planInApply="+strconv.FormatBool(inline), func(t *testing.T) {
+			jobs := terraformPlanRender(t, map[string]any{"github": map[string]any{"planInApply": inline}})
+			apply := jobs["apply"]
+			_, lookup := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool { return s.ID == "before-plan" })
+			const mainOnly = "github.ref == 'refs/heads/main' && github.event_name != 'schedule'"
+			gateJob, gateID := "plan", "after-plan"
+			if inline {
+				gateJob, gateID = "check", "after-check"
+			}
+			gate := jobs[gateJob]
+			last := gate.Steps[len(gate.Steps)-1]
+			gateCondition := mainOnly
+			if !inline {
+				gateCondition += " && steps.before-plan.outputs.result == 'true'"
+			}
+			if last.ID != gateID || last.If != gateCondition || last.With["script"] != lookup.With["script"] {
+				t.Errorf("job %s must end with the main lookup, got %+v", gateJob, last)
+			}
+			if got, want := gate.Outputs["current"], "${{ steps."+gateID+".outputs.result }}"; got != want {
+				t.Errorf("job %s output current = %q, want %q", gateJob, got, want)
+			}
+			if apply.Needs.Value != gateJob || !strings.Contains(apply.If, "needs."+gateJob+".outputs.current == 'true'") {
+				t.Errorf("superseded revision must skip the apply job: needs %q, if %q", apply.Needs.Value, apply.If)
+			}
+			for _, id := range []string{"prepare-apply", "before-apply"} {
+				index, guard := terraformPlanFindStep(apply, func(s terraformPlanStep) bool { return s.ID == id })
+				want := mainOnly
+				if id == "before-apply" {
+					want += " && steps.prepare-apply.outputs.result == 'true'"
+				}
+				if index < 0 || index+1 >= len(apply.Steps) || guard.If != want || guard.With["script"] != lookup.With["script"] {
+					t.Fatalf("expected independent lookup for %s, got %+v", id, guard)
+				}
+				next := apply.Steps[index+1]
+				if next.If != "github.event_name == 'schedule' || steps."+id+".outputs.result == 'true'" {
+					t.Errorf("%s must gate the next step: %q", id, next.If)
+				}
+				switch {
+				case id == "before-apply":
+					if next.Run != "just apply" {
+						t.Error("missing final lookup immediately before apply")
+					}
+				case inline:
+					if next.Run != "just plan" {
+						t.Error("missing lookup immediately before protected plan")
+					}
+				default:
+					if next.With["name"] != "tf-plan" {
+						t.Error("apply retry must check main before downloading the saved plan")
+					}
+				}
+			}
+		})
 	}
 }

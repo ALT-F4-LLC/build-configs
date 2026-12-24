@@ -122,6 +122,8 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.check.result == 'success' || (github.event_name == 'pull_request' && needs.check.result == 'failure')) }}
     needs:
     - check
+    outputs:
+      current: ${{ steps.after-plan.outputs.result }}
     permissions:
       contents: read
       id-token: write
@@ -171,9 +173,21 @@ jobs:
     - run: just validate
       if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
+    - name: Check current main revision
+      id: before-plan
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
     # Pull request and non-main manual plans bypass the state lock.
     - run: just plan ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && '-lock=false' || '' }}
-      if: needs.check.result == 'success'
+      if: needs.check.result == 'success' && (github.ref != 'refs/heads/main' || github.event_name == 'schedule' || steps.before-plan.outputs.result == 'true')
       shell: bash .github/vorpal-shell.sh {0}
     - if: github.event_name == 'pull_request' && needs.check.result == 'success'
       id: render-plan-summary
@@ -278,13 +292,25 @@ jobs:
             await github.rest.issues.createComment({ owner, repo, issue_number, body });
           }
     - uses: actions/upload-artifact@v7
-      if: needs.check.result == 'success'
+      if: needs.check.result == 'success' && (github.ref != 'refs/heads/main' || github.event_name == 'schedule' || steps.before-plan.outputs.result == 'true')
       with:
         name: tf-plan
         path: |
           terraform.tfplan
           .terraform.lock.hcl
         include-hidden-files: true
+    - name: Check current main revision
+      id: after-plan
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule' && steps.before-plan.outputs.result == 'true'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
 
   apply:
     concurrency:
@@ -293,7 +319,7 @@ jobs:
       queue: max
     environment:
       name: prod
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main') && (github.event_name == 'schedule' || needs.plan.outputs.current == 'true') }}
     needs: plan
     permissions:
       contents: read
@@ -324,10 +350,24 @@ jobs:
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
+    - name: Check current main revision
+      id: prepare-apply
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
     - uses: actions/download-artifact@v8
+      if: github.event_name == 'schedule' || steps.prepare-apply.outputs.result == 'true'
       with:
         name: tf-plan
     - run: aws sts get-caller-identity
+      if: github.event_name == 'schedule' || steps.prepare-apply.outputs.result == 'true'
       shell: bash .github/vorpal-shell.sh {0}
     - run: TF_CLI_ARGS_init="${TF_CLI_ARGS_init:-} -lockfile=readonly" just init
       env:
@@ -336,8 +376,22 @@ jobs:
         GIT_CONFIG_VALUE_0: 'git@github.com:'
         GIT_CONFIG_KEY_1: url.https://x-access-token:${{ steps.module-token.outputs.token }}@github.com/.insteadOf
         GIT_CONFIG_VALUE_1: 'ssh://git@github.com/'
+      if: github.event_name == 'schedule' || steps.prepare-apply.outputs.result == 'true'
       shell: bash .github/vorpal-shell.sh {0}
+    - name: Check current main revision
+      id: before-apply
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule' && steps.prepare-apply.outputs.result == 'true'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
     - run: just apply
+      if: github.event_name == 'schedule' || steps.before-apply.outputs.result == 'true'
       shell: bash .github/vorpal-shell.sh {0}
 -- out/.gitignore --
 # This file is generated by build-configs. Update it only through
