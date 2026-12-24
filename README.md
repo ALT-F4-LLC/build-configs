@@ -420,10 +420,17 @@ apply. Jobs that retain the Terraform state lock share the `tf-lock` job queue.
 Both queues use `queue: max` to allow up to 100 waiting entries.
 
 For pushes and manual dispatches on `main`, the workflow checks the live
-branch head before planning, downloading a saved plan and applying. A
-superseded revision logs a notice and skips the remaining Terraform work.
-A failed lookup fails the job. Apply-only retries check the head again.
-Scheduled runs bypass these checks.
+branch head before planning, downloading a saved plan and applying. It also
+checks at the end of the job before `apply` (`plan`, or `check` with
+`planInApply`), so a revision that is already superseded there never starts
+the `prod` job. A superseded revision logs a notice and skips the remaining
+Terraform work. A failed lookup fails the job.
+
+The `prod` job repeats the check, because `main` can move after the earlier
+one, either while `apply` waits to start or before a retry of only that job,
+which reuses the earlier result. Such a run skips Terraform and passes, and
+GitHub still records a successful `prod` deployment for the superseded
+revision. Scheduled runs bypass these checks.
 
 By default, plans on pull requests and manual dispatches outside `main` run
 `just plan -lock=false`. Pull request plans use `tf-plan-<number>`, and manual

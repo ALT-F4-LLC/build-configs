@@ -141,7 +141,7 @@ func TestTerraformSerializePlansKeepsFailedChecksOutOfStateLock(t *testing.T) {
 		t.Errorf("comment handoff must follow the deployment artifact and carry only successfully rendered text: %+v", upload)
 	}
 	if i, _ := terraformPlanFindStep(planJob, func(s terraformPlanStep) bool {
-		return strings.HasPrefix(s.Uses, "actions/github-script@") && s.ID != "before-plan"
+		return strings.HasPrefix(s.Uses, "actions/github-script@") && s.ID != "before-plan" && s.ID != "after-plan"
 	}); i >= 0 {
 		t.Error("serialized plan still writes comments under tf-lock")
 	}
@@ -176,7 +176,7 @@ func TestTerraformSerializedPlanCommentPublisher(t *testing.T) {
 		t.Errorf("plan permissions = %v, want only the existing checkout and role-assumption permissions", plan.Permissions)
 	}
 	if !maps.Equal(plan.Outputs, map[string]string{
-		"current":             "${{ steps.before-plan.outputs.result }}",
+		"current":             "${{ steps.after-plan.outputs.result }}",
 		"summary-artifact-id": "${{ steps.upload-comment-summary.outputs.artifact-id }}",
 		"summary-rendered":    "${{ steps.render-plan-summary.outcome == 'success' }}",
 		"summary-attempt":     "${{ github.run_attempt }}",
@@ -694,9 +694,21 @@ func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
 	wantPreview := legacy["plan"]
 	wantPreview.If = strings.TrimSuffix(wantPreview.If, " }}") + " && !(" + prodCondition + ") }}"
 	wantPreview.Steps = slices.DeleteFunc(wantPreview.Steps, func(s terraformPlanStep) bool {
-		return s.With["name"] == "tf-plan"
+		return s.With["name"] == "tf-plan" || s.ID == "after-plan"
 	})
-	if !reflect.DeepEqual(jobs["plan"], wantPreview) ||
+	wantPreview.Outputs = maps.Clone(wantPreview.Outputs)
+	wantPreview.Outputs["current"] = "${{ steps.before-plan.outputs.result }}"
+	gotPreview := jobs["plan"]
+	var gotNeeds, wantNeeds []string
+	if err := gotPreview.Needs.Decode(&gotNeeds); err != nil {
+		t.Fatalf("decode plan needs: %v", err)
+	}
+	if err := wantPreview.Needs.Decode(&wantNeeds); err != nil {
+		t.Fatalf("decode legacy plan needs: %v", err)
+	}
+	// yaml.Node records source positions, which the check job's lookup shifts.
+	gotPreview.Needs, wantPreview.Needs = yaml.Node{}, yaml.Node{}
+	if !slices.Equal(gotNeeds, wantNeeds) || !reflect.DeepEqual(gotPreview, wantPreview) ||
 		!reflect.DeepEqual(jobs["plan-comment"].Steps, legacy["plan-comment"].Steps) {
 		t.Error("expected existing preview and PR comment behavior apart from production routing and tf-plan transfer")
 	}
@@ -710,7 +722,11 @@ func testTerraformPlanInApply(t *testing.T, serialize, scheduleOnly bool) {
 
 	apply := jobs["apply"]
 	environment := terraformCIParseWorkflow(t).Jobs["apply"].Environment.Name
-	wantApplyIf := "${{ " + prodCondition + " && " + terraformPlanChecksPassed + " }}"
+	stillHead := "(github.event_name == 'schedule' || needs.check.outputs.current == 'true')"
+	if scheduleOnly {
+		stillHead = "needs.check.outputs.current == 'true'"
+	}
+	wantApplyIf := "${{ " + prodCondition + " && " + terraformPlanChecksPassed + " && " + stillHead + " }}"
 	if apply.If != wantApplyIf || apply.Needs.Value != "check" || environment != "prod" {
 		t.Errorf("apply routing = %q, needs %q, environment %q; want %q after check in prod",
 			apply.If, apply.Needs.Value, environment, wantApplyIf)
@@ -923,7 +939,7 @@ func TestTerraformPlanFailedChecksOnlyAllowComment(t *testing.T) {
 	})
 	for _, step := range jobs["plan"].Steps {
 		switch {
-		case step.ID == "before-plan":
+		case step.ID == "before-plan" || step.ID == "after-plan":
 			if step.If != "github.ref == 'refs/heads/main' && github.event_name != 'schedule'" {
 				t.Errorf("unexpected main guard: %q", step.If)
 			}
@@ -1524,6 +1540,21 @@ func TestTerraformApplyRechecksMain(t *testing.T) {
 			apply := jobs["apply"]
 			_, lookup := terraformPlanFindStep(jobs["plan"], func(s terraformPlanStep) bool { return s.ID == "before-plan" })
 			const mainOnly = "github.ref == 'refs/heads/main' && github.event_name != 'schedule'"
+			gateJob, gateID := "plan", "after-plan"
+			if inline {
+				gateJob, gateID = "check", "after-check"
+			}
+			gate := jobs[gateJob]
+			last := gate.Steps[len(gate.Steps)-1]
+			if last.ID != gateID || last.If != mainOnly || last.With["script"] != lookup.With["script"] {
+				t.Errorf("job %s must end with the main lookup, got %+v", gateJob, last)
+			}
+			if got, want := gate.Outputs["current"], "${{ steps."+gateID+".outputs.result }}"; got != want {
+				t.Errorf("job %s output current = %q, want %q", gateJob, got, want)
+			}
+			if apply.Needs.Value != gateJob || !strings.Contains(apply.If, "needs."+gateJob+".outputs.current == 'true'") {
+				t.Errorf("superseded revision must skip the apply job: needs %q, if %q", apply.Needs.Value, apply.If)
+			}
 			for _, id := range []string{"prepare-apply", "before-apply"} {
 				index, guard := terraformPlanFindStep(apply, func(s terraformPlanStep) bool { return s.ID == id })
 				want := mainOnly

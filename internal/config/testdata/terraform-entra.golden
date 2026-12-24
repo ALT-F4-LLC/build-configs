@@ -119,7 +119,7 @@ jobs:
     needs:
     - check
     outputs:
-      current: ${{ steps.before-plan.outputs.result }}
+      current: ${{ steps.after-plan.outputs.result }}
       summary-artifact-id: ${{ steps.upload-comment-summary.outputs.artifact-id }}
       summary-rendered: ${{ steps.render-plan-summary.outcome == 'success' }}
       summary-attempt: ${{ github.run_attempt }}
@@ -220,6 +220,18 @@ jobs:
           terraform-plan.txt
         if-no-files-found: error
         retention-days: 1
+    - name: Check current main revision
+      id: after-plan
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
 
   plan-comment:
     # Serialize all sticky comment writes for this PR independently of tf-lock.

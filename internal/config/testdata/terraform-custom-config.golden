@@ -118,7 +118,7 @@ jobs:
     needs:
     - check
     outputs:
-      current: ${{ steps.before-plan.outputs.result }}
+      current: ${{ steps.after-plan.outputs.result }}
     permissions:
       contents: read
       id-token: write
@@ -270,6 +270,18 @@ jobs:
           terraform.tfplan
           .terraform.lock.hcl
         include-hidden-files: true
+    - name: Check current main revision
+      id: after-plan
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
 
   apply:
     concurrency:

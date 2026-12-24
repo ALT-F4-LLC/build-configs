@@ -54,6 +54,10 @@ jobs:
       id-token: write
 {{- end }}
     runs-on: {{ .RunnerForJob "check" }}
+    {{- if .GitHub.PlanInApply }}
+    outputs:
+      current: ${{"{{"}} steps.after-check.outputs.result {{"}}"}}
+    {{- end }}
     steps:
 {{- if .NeedsVorpalSetupForJob "check" }}
 {{ .VorpalSetupStepForJob "check" 4 }}
@@ -70,6 +74,9 @@ jobs:
     {{- end }}
     - run: just check
       shell: bash .github/vorpal-shell.sh {0}
+    {{- if .GitHub.PlanInApply }}
+    {{- template "terraform-main-head" "after-check" }}
+    {{- end }}
 
   plan:
     concurrency:
@@ -99,7 +106,7 @@ jobs:
     needs:
     - check
     outputs:
-      current: ${{"{{"}} steps.before-plan.outputs.result {{"}}"}}
+      current: ${{"{{"}} steps.{{ if .GitHub.PlanInApply }}before-plan{{ else }}after-plan{{ end }}.outputs.result {{"}}"}}
     {{- if .GitHub.SerializePlans }}
       summary-artifact-id: ${{"{{"}} steps.upload-comment-summary.outputs.artifact-id {{"}}"}}
       summary-rendered: ${{"{{"}} steps.render-plan-summary.outcome == 'success' {{"}}"}}
@@ -243,6 +250,9 @@ jobs:
           terraform-plan.txt
         if-no-files-found: error
         retention-days: 1
+    {{- if not .GitHub.PlanInApply }}
+    {{- template "terraform-main-head" "after-plan" }}
+    {{- end }}
 
   plan-comment:
     # Serialize all sticky comment writes for this PR independently of tf-lock.
@@ -372,6 +382,7 @@ jobs:
           }
     {{- if and (not .GitHub.SerializePlans) (not .GitHub.PlanInApply) }}
     {{- template "terraform-plan-artifact" . }}
+    {{- template "terraform-main-head" "after-plan" }}
     {{- end }}
 
   apply:
@@ -389,7 +400,7 @@ jobs:
     {{- end }}
     {{- end }}
     {{- if .GitHub.PlanInApply }}
-    if: ${{"{{"}} {{ $prodPlan }} && {{ $checksPassed }} {{"}}"}}
+    if: ${{"{{"}} {{ $prodPlan }} && {{ $checksPassed }} && {{ if .SchedulePlanOnly }}needs.check.outputs.current == 'true'{{ else }}(github.event_name == 'schedule' || needs.check.outputs.current == 'true'){{ end }} {{"}}"}}
     needs: check
     {{- else }}
     if: ${{"{{"}} (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.ref == 'refs/heads/main') && {{ if .SchedulePlanOnly }}github.event_name != 'schedule' && needs.plan.outputs.current == 'true'{{ else }}(github.event_name == 'schedule' || needs.plan.outputs.current == 'true'){{ end }} {{"}}"}}
