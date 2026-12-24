@@ -137,6 +137,10 @@ func TestGoLambdaOpenAPIModuleInvalidRequirements(t *testing.T) {
 		{"missing module", "", true, []OpenAPIRequirement{pin}},
 		{"duplicate", "github.com/example/svc/client/example", true, []OpenAPIRequirement{pin, pin}},
 		{"version query", "github.com/example/svc/client/example", true, []OpenAPIRequirement{{pin.Module, "latest"}}},
+		{"leading zero", "github.com/example/svc/client/example", true, []OpenAPIRequirement{{pin.Module, "v1.02.3"}}},
+		{"shorthand version", "github.com/example/svc/client/example", true, []OpenAPIRequirement{{pin.Module, "v1.2"}}},
+		{"build metadata", "github.com/example/svc/client/example", true, []OpenAPIRequirement{{pin.Module, "v1.2.3+build"}}},
+		{"major version mismatch", "github.com/example/svc/client/example", true, []OpenAPIRequirement{{pin.Module + "/v2", pin.Version}}},
 		{"shell quote", "github.com/example/svc/client/example", true, []OpenAPIRequirement{{pin.Module + "'", pin.Version}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

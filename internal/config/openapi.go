@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"golang.org/x/mod/module"
 )
 
 type OpenAPIConfig struct {
@@ -39,8 +41,6 @@ type OpenAPIRequirement struct {
 var (
 	openAPIOutputPattern  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 	openAPIPackagePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	openAPIModulePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./~-]*$`)
-	openAPIVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+incompatible)?$`)
 )
 
 // validate rejects an output or package name that would send the build-client
@@ -57,8 +57,11 @@ func (c OpenAPIConfig) validate() error {
 	}
 	seen := make(map[string]bool, len(c.Requires))
 	for _, req := range c.Requires {
-		if !openAPIModulePattern.MatchString(req.Module) || !openAPIVersionPattern.MatchString(req.Version) {
-			return fmt.Errorf("openapi.requires entry %q needs a module path and an explicit Go module version, got %q", req.Module, req.Version)
+		if err := module.Check(req.Module, req.Version); err != nil {
+			return fmt.Errorf("openapi.requires: %w", err)
+		}
+		if module.CanonicalVersion(req.Version) != req.Version {
+			return fmt.Errorf("openapi.requires entry %q needs a canonical Go module version, got %q", req.Module, req.Version)
 		}
 		if seen[req.Module] {
 			return fmt.Errorf("openapi.requires pins %q more than once", req.Module)
