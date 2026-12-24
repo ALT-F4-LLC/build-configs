@@ -508,7 +508,7 @@ jobs:
 {{- define "terraform-main-head" }}
     - name: Check current main revision
       id: {{ . }}
-      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'{{ if eq . "before-apply" }} && steps.prepare-apply.outputs.result == 'true'{{ end }}
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'{{ if eq . "after-plan" }} && steps.before-plan.outputs.result == 'true'{{ else if eq . "before-apply" }} && steps.prepare-apply.outputs.result == 'true'{{ end }}
       uses: actions/github-script@v9
       with:
         script: |

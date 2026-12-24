@@ -939,7 +939,11 @@ func TestTerraformPlanFailedChecksOnlyAllowComment(t *testing.T) {
 	})
 	for _, step := range jobs["plan"].Steps {
 		switch {
-		case step.ID == "before-plan" || step.ID == "after-plan":
+		case step.ID == "after-plan":
+			if step.If != "github.ref == 'refs/heads/main' && github.event_name != 'schedule' && steps.before-plan.outputs.result == 'true'" {
+				t.Errorf("skipped plan must keep apply closed even if main returns to the run SHA: %q", step.If)
+			}
+		case step.ID == "before-plan":
 			if step.If != "github.ref == 'refs/heads/main' && github.event_name != 'schedule'" {
 				t.Errorf("unexpected main guard: %q", step.If)
 			}
@@ -1546,7 +1550,11 @@ func TestTerraformApplyRechecksMain(t *testing.T) {
 			}
 			gate := jobs[gateJob]
 			last := gate.Steps[len(gate.Steps)-1]
-			if last.ID != gateID || last.If != mainOnly || last.With["script"] != lookup.With["script"] {
+			gateCondition := mainOnly
+			if !inline {
+				gateCondition += " && steps.before-plan.outputs.result == 'true'"
+			}
+			if last.ID != gateID || last.If != gateCondition || last.With["script"] != lookup.With["script"] {
 				t.Errorf("job %s must end with the main lookup, got %+v", gateJob, last)
 			}
 			if got, want := gate.Outputs["current"], "${{ steps."+gateID+".outputs.result }}"; got != want {

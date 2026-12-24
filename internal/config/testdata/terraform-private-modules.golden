@@ -301,7 +301,7 @@ jobs:
         include-hidden-files: true
     - name: Check current main revision
       id: after-plan
-      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule' && steps.before-plan.outputs.result == 'true'
       uses: actions/github-script@v9
       with:
         script: |
