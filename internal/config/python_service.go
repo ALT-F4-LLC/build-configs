@@ -202,6 +202,15 @@ func (c PythonServiceConfig) Render() error {
 	if err := addVorpalBunScaffold(files, c, false); err != nil {
 		return err
 	}
+	if c.HasImage() {
+		lock, ok, err := renderPythonCACertLock()
+		if err != nil {
+			return err
+		}
+		if ok {
+			files["./"+vorpalLock] = lock
+		}
+	}
 	if err := templates.WriteFiles(files); err != nil {
 		return err
 	}

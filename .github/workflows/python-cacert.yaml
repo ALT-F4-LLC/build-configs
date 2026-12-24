@@ -1,26 +1,78 @@
 name: Update Python CA snapshot
 
 on:
-  push:
-    branches: [devin/eng-750-python-cacert]
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify and show the update without opening a pull request
+        type: boolean
+        default: true
 
-permissions: {}
+permissions:
+  contents: read
+
+concurrency:
+  group: python-cacert
 
 jobs:
   update:
-    if: github.repository == 'ALT-F4-LLC/build-configs'
+    if: github.repository == 'ALT-F4-LLC/build-configs' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Update the pin from Vorpal
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: go run ./cmd/python-cacert
+      - name: Check the change
+        id: change
+        run: |
+          if git diff --quiet; then
+            exit 0
+          fi
+          git diff
+          go test -count=1 ./internal/config -run PythonService
+          version=$(sed -n 's|.*/cacert-\([0-9]*\)\.pem"$|\1|p' internal/config/python_cacert.lock | head -1)
+          echo "version=$version" >>"$GITHUB_OUTPUT"
       - name: Request repository-scoped update permissions
         id: app
+        if: steps.change.outputs.version != '' && inputs.dry_run != true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ secrets.ALTF4LLC_GITHUB_APP_ID }}
           private-key: ${{ secrets.ALTF4LLC_GITHUB_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - name: Check access without publishing
+      - name: Open a pull request
+        if: steps.app.outputs.token != ''
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/pulls?per_page=1" --silent
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          VERSION: ${{ steps.change.outputs.version }}
+        run: |
+          branch="automation/python-cacert-$VERSION"
+          title="Update Python CA snapshot to $VERSION"
+          count=$(gh pr list --state all --head "$branch" --json number --jq length)
+          if [ "$count" != 0 ]; then
+            echo "A pull request for $branch already exists."
+            exit 0
+          fi
+          gh auth setup-git
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            id=$(gh api "users/${APP_SLUG}[bot]" --jq .id)
+            git switch -c "$branch"
+            git -c user.name="${APP_SLUG}[bot]" \
+              -c user.email="$id+${APP_SLUG}[bot]@users.noreply.github.com" \
+              commit -am "$title"
+            git push origin "$branch"
+          fi
+          gh pr create --base main --head "$branch" --title "$title" \
+            --body "Moves the python-service image to the Mozilla CA snapshot that Vorpal pins, verified against the mirrored PEM. Consumers get it when they next run \`build-configs generate\`."

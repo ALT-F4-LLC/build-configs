@@ -110,7 +110,7 @@ chmod 0755 "$VORPAL_OUTPUT/bin/{{ .Python.Command }}"`,
 async function buildRootfs(context: ConfigContext, system: string): Promise<string> {
   // Vorpal.lock pins the source digest for each image platform.
   const caBundleVersion = "1776122862";
-  const caBundle = new ArtifactSource("curl-cacert", `https://sdk.vorpal.build/source/cacert-${caBundleVersion}.pem`).build();
+  const caBundle = new ArtifactSource("python-cacert", `https://sdk.vorpal.build/source/cacert-${caBundleVersion}.pem`).build();
 {{- if .Python.RootfsImage }}
   const platform = system === "x86_64-linux" ? "linux/amd64" : "linux/arm64";
   const crane = await context.fetchArtifactAlias("crane:0.22.1");
@@ -139,7 +139,7 @@ tar --extract --no-same-owner --file="$VORPAL_WORKSPACE/rootfs.tar" --directory=
     `cp -a "${getEnvKey(baseRootfs)}/." "$VORPAL_OUTPUT/"
 {{- end }}
 
-bundle="./source/curl-cacert/cacert-${caBundleVersion}.pem"
+bundle="./source/python-cacert/cacert-${caBundleVersion}.pem"
 cert_dir="$VORPAL_OUTPUT/etc/ssl/certs"
 staged_certs=$(mktemp -d "$VORPAL_WORKSPACE/mozilla-certs.XXXXXXXX")
 mkdir -p "$cert_dir"

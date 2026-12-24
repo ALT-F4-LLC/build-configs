@@ -65,9 +65,9 @@ parameters:
     appToken: true
 ```
 
-The templates do not generate `Vorpal.lock`. Copy it from a repository using
-the same Vorpal SDK version (currently `terraform-github` for SDK 0.6.0), commit
-it, and let CI run. Do not generate `Vorpal.lock` locally.
+The Terraform templates do not generate `Vorpal.lock`. Copy it from a repository
+using the same Vorpal SDK version (currently `terraform-github` for SDK 0.6.0),
+commit it, and let CI run. Do not generate `Vorpal.lock` locally.
 
 ## Development
 
@@ -985,6 +985,26 @@ the runtime artifact.
 Vorpal 0.6.0 leaves image configuration empty. Run the image with an
 explicit command such as `/usr/local/bin/my-service` and supply environment
 variables and writable mounts in the container runtime.
+
+The image downloads a Mozilla CA bundle that build-configs pins under the
+`Vorpal.lock` name `python-cacert`. For a service with an image,
+`build-configs generate` adds or replaces only those entries, one per Linux
+platform, and keeps every other source, including the Vorpal SDK's
+`curl-cacert`. A new CA snapshot therefore reaches a repository without an SDK
+upgrade. Commit `Vorpal.lock` together with `src/vorpal.ts`; if either is listed
+in `.bcignore`, the lock is left alone.
+
+The `Update Python CA snapshot` workflow runs weekly in this repository. It
+compares the pin with `curl-cacert` in Vorpal's `main` branch, verifies the
+mirrored PEM against Vorpal's lock digest, and opens a pull request for a newer
+snapshot. A manual run defaults to a dry run, which only shows the change. To
+check locally without writing files:
+
+```sh
+go run ./cmd/python-cacert -dry-run
+```
+
+Set `GITHUB_TOKEN` if GitHub rate-limits the request.
 
 ### `rust-service`
 
