@@ -121,6 +121,14 @@ build-client:
         {{ .OpenAPI.Output }}/test
     {{- if .OpenAPI.Module }}
     printf 'module %s\n\ngo %s\n' '{{ .OpenAPI.Module }}' '{{ .GoVersion }}' > {{ .OpenAPI.Output }}/go.mod
+    {{- if .OpenAPI.Requires }}
+    (
+        cd {{ .OpenAPI.Output }}
+        export GOWORK=off
+        go mod edit{{ range .OpenAPI.Requires }} -require='{{ .Module }}@{{ .Version }}'{{ end }}
+        go mod tidy
+    )
+    {{- end }}
 
 check-client: build-client
     #!/usr/bin/env bash

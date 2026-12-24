@@ -27,12 +27,20 @@ type OpenAPIConfig struct {
 	// path: build-client writes <output>/go.mod, the client is committed, and
 	// CI fails when it is stale (`just check-client`). Empty keeps today's
 	// behavior.
-	Module string `json:"module,omitempty" yaml:"module,omitempty"`
+	Module   string               `json:"module,omitempty" yaml:"module,omitempty"`
+	Requires []OpenAPIRequirement `json:"requires,omitempty" yaml:"requires,omitempty"`
+}
+
+type OpenAPIRequirement struct {
+	Module  string `json:"module" yaml:"module"`
+	Version string `json:"version" yaml:"version"`
 }
 
 var (
 	openAPIOutputPattern  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 	openAPIPackagePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	openAPIModulePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./~-]*$`)
+	openAPIVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+incompatible)?$`)
 )
 
 // validate rejects an output or package name that would send the build-client
@@ -43,6 +51,19 @@ func (c OpenAPIConfig) validate() error {
 	}
 	if !openAPIPackagePattern.MatchString(c.PackageName) {
 		return fmt.Errorf("openapi.packageName %q must be a Go identifier", c.PackageName)
+	}
+	if len(c.Requires) > 0 && c.Module == "" {
+		return fmt.Errorf("openapi.requires needs openapi.module")
+	}
+	seen := make(map[string]bool, len(c.Requires))
+	for _, req := range c.Requires {
+		if !openAPIModulePattern.MatchString(req.Module) || !openAPIVersionPattern.MatchString(req.Version) {
+			return fmt.Errorf("openapi.requires entry %q needs a module path and an explicit Go module version, got %q", req.Module, req.Version)
+		}
+		if seen[req.Module] {
+			return fmt.Errorf("openapi.requires pins %q more than once", req.Module)
+		}
+		seen[req.Module] = true
 	}
 	if c.Module != "" {
 		out := path.Clean(c.Output)
