@@ -94,6 +94,8 @@ jobs:
     permissions:
       contents: read
     runs-on: altf4llc-k8s
+    outputs:
+      current: ${{ steps.after-check.outputs.result }}
     steps:
     - uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
       env:
@@ -111,6 +113,18 @@ jobs:
       shell: bash .github/vorpal-shell.sh {0}
     - run: just check
       shell: bash .github/vorpal-shell.sh {0}
+    - name: Check current main revision
+      id: after-check
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
 
   plan:
     concurrency:
@@ -121,6 +135,7 @@ jobs:
     needs:
     - check
     outputs:
+      current: ${{ steps.before-plan.outputs.result }}
       summary-artifact-id: ${{ steps.upload-comment-summary.outputs.artifact-id }}
       summary-rendered: ${{ steps.render-plan-summary.outcome == 'success' }}
       summary-attempt: ${{ github.run_attempt }}
@@ -157,8 +172,20 @@ jobs:
     - run: just validate
       if: needs.check.result == 'success'
       shell: bash .github/vorpal-shell.sh {0}
+    - name: Check current main revision
+      id: before-plan
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
     - run: just plan
-      if: needs.check.result == 'success'
+      if: needs.check.result == 'success' && (github.ref != 'refs/heads/main' || github.event_name == 'schedule' || steps.before-plan.outputs.result == 'true')
       shell: bash .github/vorpal-shell.sh {0}
     - if: github.event_name == 'pull_request' && needs.check.result == 'success'
       id: render-plan-summary
@@ -316,7 +343,7 @@ jobs:
       queue: max
     environment:
       name: prod
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.check.result == 'success' }}
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.check.result == 'success' && (github.event_name == 'schedule' || needs.check.outputs.current == 'true') }}
     needs: check
     permissions:
       contents: read
@@ -345,9 +372,35 @@ jobs:
       shell: bash .github/vorpal-shell.sh {0}
     - run: just validate
       shell: bash .github/vorpal-shell.sh {0}
+    - name: Check current main revision
+      id: prepare-apply
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
     - run: just plan
+      if: github.event_name == 'schedule' || steps.prepare-apply.outputs.result == 'true'
       shell: bash .github/vorpal-shell.sh {0}
+    - name: Check current main revision
+      id: before-apply
+      if: github.ref == 'refs/heads/main' && github.event_name != 'schedule' && steps.prepare-apply.outputs.result == 'true'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const {data} = await github.rest.git.getRef({...context.repo, ref: "heads/main"});
+          const head = data.object.sha;
+          if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid main head SHA");
+          if (head === context.sha) return true;
+          core.notice(`Revision ${context.sha} superseded by main at ${head}`);
+          return false;
     - run: just apply
+      if: github.event_name == 'schedule' || steps.before-apply.outputs.result == 'true'
       shell: bash .github/vorpal-shell.sh {0}
     - name: Remove local Terraform plan
       if: always()
