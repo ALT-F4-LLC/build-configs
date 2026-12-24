@@ -126,7 +126,7 @@ build-client:
         cd {{ .OpenAPI.Output }}
         export GOWORK=off
         go mod edit{{ range .OpenAPI.Requires }} -require='{{ .Module }}@{{ .Version }}'{{ end }}
-        go mod tidy
+        go mod tidy -go='{{ .GoVersion }}'
     )
     {{- end }}
 

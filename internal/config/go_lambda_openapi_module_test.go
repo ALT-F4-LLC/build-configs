@@ -46,7 +46,8 @@ func TestGoLambdaOpenAPIModuleWritesGoModAndCheckClient(t *testing.T) {
 	}
 }
 
-func TestGoLambdaOpenAPIModulePinnedRequirements(t *testing.T) {
+func goLambdaRunPinnedRequirementsRecipe(t *testing.T, dependencyGoVersion string) ([]byte, error) {
+	t.Helper()
 	t.Chdir(t.TempDir())
 	const output = "client/example"
 	cfg := goLambdaOpenAPIModuleConfig("github.com/example/svc/"+output, output, false)
@@ -60,7 +61,7 @@ func TestGoLambdaOpenAPIModulePinnedRequirements(t *testing.T) {
 	if err := os.MkdirAll(proxyDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	mod := "module example.com/validator\n\ngo 1.22\n"
+	mod := "module example.com/validator\n\ngo " + dependencyGoVersion + "\n"
 	var archive bytes.Buffer
 	z := zip.NewWriter(&archive)
 	for _, file := range []struct{ name, body string }{
@@ -101,15 +102,27 @@ func TestGoLambdaOpenAPIModulePinnedRequirements(t *testing.T) {
 	t.Setenv("GOWORK", filepath.Join(t.TempDir(), "unused.work"))
 	_, body := goLambdaJustfileRecipe(t, goLambdaReadFile(t, "justfile"), "build-client")
 	cmd := exec.Command("bash", "-c", strings.Join(body, "\n")) //nolint:gosec // runs the recipe the test itself rendered
-	if out, err := cmd.CombinedOutput(); err != nil {
+	return cmd.CombinedOutput()
+}
+
+func TestGoLambdaOpenAPIModulePinnedRequirements(t *testing.T) {
+	if out, err := goLambdaRunPinnedRequirementsRecipe(t, "1.22"); err != nil {
 		t.Fatalf("build-client recipe failed: %v\n%s", err, out)
 	}
-	if got := goLambdaReadFile(t, output+"/go.mod"); !strings.Contains(got, "require example.com/validator v1.2.3\n") {
-		t.Errorf("go.mod does not contain the configured pin:\n%s", got)
+	if got := goLambdaReadFile(t, "client/example/go.mod"); !strings.Contains(got, "require example.com/validator v1.2.3\n") ||
+		!strings.Contains(got, "go 1.22\n") {
+		t.Errorf("go.mod does not contain the configured requirement and Go version:\n%s", got)
 	}
-	if got := goLambdaReadFile(t, output+"/go.sum"); !strings.Contains(got, "example.com/validator v1.2.3 h1:") ||
+	if got := goLambdaReadFile(t, "client/example/go.sum"); !strings.Contains(got, "example.com/validator v1.2.3 h1:") ||
 		!strings.Contains(got, "example.com/validator v1.2.3/go.mod h1:") {
 		t.Errorf("go.sum does not contain both dependency checksums:\n%s", got)
+	}
+}
+
+func TestGoLambdaOpenAPIModuleRejectsDependencyRequiringNewerGo(t *testing.T) {
+	out, err := goLambdaRunPinnedRequirementsRecipe(t, "1.23")
+	if err == nil || !strings.Contains(string(out), "requires go@1.23, but 1.22 is requested") {
+		t.Fatalf("build-client should reject a dependency requiring newer Go: %v\n%s", err, out)
 	}
 }
 
