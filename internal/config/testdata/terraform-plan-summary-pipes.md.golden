@@ -1,0 +1,10 @@
+| Action | Resource |
+| --- | --- |
+| Move | `unifi_dns_record.this["*.bulbasaur.altf4.domains\|A\|192.168.0.241"]` → `unifi_dns_record.this["*.bulbasaur.altf4.domains\|A\|0"]` |
+| Create | `unifi_dns_record.this["example.altf4.domains\|A\|0"]` |
+
+- Create: 1
+- Update: 0
+- Replace: 0
+- Destroy: 0
+- Move: 1

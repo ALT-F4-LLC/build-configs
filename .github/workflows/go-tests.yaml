@@ -25,9 +25,9 @@ jobs:
           registry-backend-s3-bucket: altf4llc-vorpal-registry
           version: 0.6.0
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.15'
       - name: Install detect-secrets for the Python service recipe test
         run: |
           python -m venv "$RUNNER_TEMP/secret-scan"
