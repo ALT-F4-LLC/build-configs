@@ -643,6 +643,20 @@ or when regeneration changes the committed client. `Vorpal.toml` includes the
 output, so the owner can import its own client with
 `replace <module> => ./<output>`. The client's `go` directive is `goVersion`.
 
+If the generated Go code imports external modules, list their versions in
+`openapi.requires` alongside `openapi.module`:
+
+```yaml
+    requires:
+      - module: gopkg.in/validator.v2
+        version: v2.0.1
+```
+
+`build-client` uses these requirements to seed the module, then runs
+`go mod tidy` to generate the final `go.mod` and `go.sum`. Commit both.
+These dependencies must be accessible when `check-client` runs, before the
+GitHub App token is written.
+
 A consuming repository imports the module and adds it to `privateModules`,
 for example
 `privateModules: github.com/ALT-F4-LLC/quirk-service-kit,github.com/ALT-F4-LLC/quirk-lambda-ai/client/ai`.

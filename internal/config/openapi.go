@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"golang.org/x/mod/module"
 )
 
 type OpenAPIConfig struct {
@@ -27,7 +29,13 @@ type OpenAPIConfig struct {
 	// path: build-client writes <output>/go.mod, the client is committed, and
 	// CI fails when it is stale (`just check-client`). Empty keeps today's
 	// behavior.
-	Module string `json:"module,omitempty" yaml:"module,omitempty"`
+	Module   string               `json:"module,omitempty" yaml:"module,omitempty"`
+	Requires []OpenAPIRequirement `json:"requires,omitempty" yaml:"requires,omitempty"`
+}
+
+type OpenAPIRequirement struct {
+	Module  string `json:"module" yaml:"module"`
+	Version string `json:"version" yaml:"version"`
 }
 
 var (
@@ -43,6 +51,22 @@ func (c OpenAPIConfig) validate() error {
 	}
 	if !openAPIPackagePattern.MatchString(c.PackageName) {
 		return fmt.Errorf("openapi.packageName %q must be a Go identifier", c.PackageName)
+	}
+	if len(c.Requires) > 0 && c.Module == "" {
+		return fmt.Errorf("openapi.requires needs openapi.module")
+	}
+	seen := make(map[string]bool, len(c.Requires))
+	for _, req := range c.Requires {
+		if err := module.Check(req.Module, req.Version); err != nil {
+			return fmt.Errorf("openapi.requires: %w", err)
+		}
+		if module.CanonicalVersion(req.Version) != req.Version {
+			return fmt.Errorf("openapi.requires entry %q needs a canonical Go module version, got %q", req.Module, req.Version)
+		}
+		if seen[req.Module] {
+			return fmt.Errorf("openapi.requires pins %q more than once", req.Module)
+		}
+		seen[req.Module] = true
 	}
 	if c.Module != "" {
 		out := path.Clean(c.Output)

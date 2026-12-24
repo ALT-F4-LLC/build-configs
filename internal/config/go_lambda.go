@@ -141,6 +141,9 @@ func (c GoLambdaConfig) Render() error {
 	if !c.OpenAPI.Enable && c.OpenAPI.Module != "" {
 		return errors.New("openapi.module is set but openapi.enable is false; build-client publishes the module")
 	}
+	if !c.OpenAPI.Enable && len(c.OpenAPI.Requires) > 0 {
+		return errors.New("openapi.requires is set but openapi.enable is false")
+	}
 
 	for _, line := range c.Generate {
 		if strings.ContainsAny(line, "\r\n") {
