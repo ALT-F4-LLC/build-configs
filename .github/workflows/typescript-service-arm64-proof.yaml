@@ -41,6 +41,15 @@ jobs:
       - name: Generate TypeScript-service template output
         run: go run ../../cmd/build-configs generate
         working-directory: examples/typescript-service-arm64-proof
+      - name: Check generated example for drift
+        working-directory: examples/typescript-service-arm64-proof
+        run: |
+          drift=$(git status --porcelain --untracked-files=all -- .)
+          if [[ -n "$drift" ]]; then
+            printf 'Generated example differs from the checked-in files. Drifted files:\n%s\n' "$drift" >&2
+          fi
+          git diff --exit-code -- .
+          [[ -z "$drift" ]]
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           audience: sts.amazonaws.com

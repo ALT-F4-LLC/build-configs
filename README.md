@@ -931,6 +931,53 @@ fail the check.
 Set `parameters.checks.requireMigrationTests: true` to fail the migration
 check when pytest collects no tests. Both options require the generated checks.
 
+Set `parameters.checks.ignoreVulns` to exempt individual vulnerabilities
+through a given UTC date. Each entry requires a CVE, GHSA, or PYSEC `id`,
+a last day (`until`, in YYYY-MM-DD format), and a non-empty `reason`.
+The generated scan still fails on every other vulnerability, and the
+exception expires automatically after its last day. This option requires
+`checks.useMake: false` (the default).
+
+```yaml
+parameters:
+  checks:
+    ignoreVulns:
+      - id: CVE-2026-1234
+        until: "2027-01-15"
+        reason: The affected feature is not used; update and remove this when fixed.
+```
+
+For a project with local media recipes and no database, these three options
+can be enabled independently:
+
+```yaml
+parameters:
+  checks:
+    postgres: false
+  vorpal:
+    extraTools: ["ffmpeg:8.0.1"]
+  just:
+    importLocal: true
+```
+
+- `checks.postgres` defaults to `true`. Setting it to `false` omits the CI
+  service, `PG_TEST_DSN` and the separate `test-migrate` step and recipe for
+  both Just and Make checks. The regular test command still runs. This
+  setting conflicts with `checks.requireMigrationTests: true`.
+- `vorpal.extraTools` adds tagged Vorpal aliases (`name:tag` or
+  `namespace/name:tag`) to the development shell only. Choose artifacts
+  available for each developer and CI platform. The default list is empty.
+- `just.importLocal` defaults to `false`. Before enabling it, move your
+  repository recipes into a tracked `justfile.local` at the repository root.
+  For a hand-written Justfile, run `git mv justfile justfile.local` before
+  generating. Remove `justfile` from `.bcignore` if listed.
+  Generation requires the local file and imports it from the generated
+  `justfile`. Use distinct recipe names to avoid collisions with generated
+  checks. Imported settings apply to all recipes. Keep local setup inside
+  the recipes that need it. With this import enabled, CI runs Just with
+  `--no-dotenv` so checks can run without a local `.env` file.
+  Run `just --list` to see both sets of recipes.
+
 Set `parameters.image.repository` and `parameters.image.roleArn` to use the
 shared ECR publisher. CI builds native amd64 and arm64 images and publishes
 their index under the short commit SHA on main pushes and the Git tag on

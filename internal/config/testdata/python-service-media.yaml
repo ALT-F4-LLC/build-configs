@@ -1,0 +1,9 @@
+name: example-editor
+template: python-service
+parameters:
+  checks:
+    postgres: false
+  vorpal:
+    extraTools: ["ffmpeg:8.0.1", "library/fd:10.2.0"]
+  just:
+    importLocal: true
