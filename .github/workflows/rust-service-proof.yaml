@@ -43,6 +43,14 @@ jobs:
           cache-dependency-path: go.sum
       - name: Generate the Rust service template
         run: go run ../../cmd/build-configs generate
+      - name: Check generated example for drift
+        run: |
+          drift=$(git status --porcelain --untracked-files=all -- .)
+          if [[ -n "$drift" ]]; then
+            printf 'Generated example differs from the checked-in files. Drifted files:\n%s\n' "$drift" >&2
+          fi
+          git diff --exit-code -- .
+          [[ -z "$drift" ]]
       - name: Verify the proof uses the generated publish gates
         run: go test ../../internal/config -run '^TestRustServiceProofPublishGates$'
       - uses: aws-actions/configure-aws-credentials@v6

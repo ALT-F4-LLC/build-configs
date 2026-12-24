@@ -1341,6 +1341,33 @@ func TestTerraformPlanSummaryReportsAddressMoves(t *testing.T) {
 	}
 }
 
+func TestTerraformPlanSummaryEscapesPipes(t *testing.T) {
+	golden, err := filepath.Abs(filepath.Join("testdata", "terraform-plan-summary-pipes.md.golden"))
+	if err != nil {
+		t.Fatalf("resolve golden path: %v", err)
+	}
+	const plan = `{
+	  "resource_changes": [
+	    {
+	      "previous_address": "unifi_dns_record.this[\"*.bulbasaur.altf4.domains|A|192.168.0.241\"]",
+	      "address": "unifi_dns_record.this[\"*.bulbasaur.altf4.domains|A|0\"]",
+	      "change": {"actions": ["no-op"]}
+	    },
+	    {
+	      "address": "unifi_dns_record.this[\"example.altf4.domains|A|0\"]",
+	      "change": {"actions": ["create"]}
+	    }
+	  ]
+	}`
+	cmd := exec.Command("jq", "-r", terraformPlanSummaryJQ(t)) //nolint:gosec // evaluates the jq program rendered by this test
+	cmd.Stdin = strings.NewReader(plan)
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("evaluate rendered plan summary: %v\n%s", err, got)
+	}
+	terraformModuleCompareGolden(t, golden, got)
+}
+
 func terraformPlanSummaryJQ(t *testing.T) string {
 	t.Helper()
 	jobs := terraformPlanRender(t, nil)

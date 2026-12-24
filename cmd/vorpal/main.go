@@ -53,5 +53,7 @@ func main() {
 		log.Fatalf("failed building: %v", err)
 	}
 
-	ctx.Run() //nolint:errcheck,gosec // keeps the current exit behavior; Run's error is not surfaced today
+	if err := ctx.Run(); err != nil {
+		log.Fatalf("failed running vorpal: %v", err)
+	}
 }

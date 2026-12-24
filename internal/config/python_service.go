@@ -1,9 +1,13 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/ALT-F4-LLC/build-configs/internal/templates"
 )
@@ -11,10 +15,31 @@ import (
 const PythonServiceName = "python-service"
 
 var (
-	pythonModulePattern      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
-	pythonRuntimeFilePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
-	pinnedRootfsPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
+	pythonModulePattern          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+	pythonToolAliasPattern       = regexp.MustCompile(`^([A-Za-z0-9._+-]+/)?[A-Za-z0-9._+-]+:[A-Za-z0-9._+-]+$`)
+	pythonRuntimeFilePattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+	pythonVulnerabilityIDPattern = regexp.MustCompile(`^(CVE-[0-9]{4}-[0-9]{4,}|GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}|PYSEC-[0-9]{4}-[0-9]+)$`)
+	pinnedRootfsPattern          = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
 )
+
+type PythonVulnerabilityException struct {
+	ID     string `json:"id" yaml:"id"`
+	Until  string `json:"until" yaml:"until"`
+	Reason string `json:"reason" yaml:"reason"`
+}
+
+func (e *PythonVulnerabilityException) UnmarshalJSON(data []byte) error {
+	type exception PythonVulnerabilityException
+	if err := json.Unmarshal(data, (*exception)(e)); err != nil {
+		return err
+	}
+	e.Until = strings.TrimSuffix(e.Until, "T00:00:00Z")
+	return nil
+}
+
+func (e PythonVulnerabilityException) JustReason() string {
+	return strings.ReplaceAll(fmt.Sprintf("%q", e.Reason), "{{", "{{{{")
+}
 
 type PythonServiceConfig struct {
 	servicePublishingConfig
@@ -25,15 +50,24 @@ type PythonServiceConfig struct {
 		RootfsImage  string   `json:"rootfsImage,omitempty" yaml:"rootfsImage,omitempty"`
 	} `json:"python,omitempty" yaml:"python,omitempty"`
 	Checks struct {
-		UseMake               bool   `json:"useMake,omitempty" yaml:"useMake,omitempty"`
-		RoleARN               string `json:"roleArn,omitempty" yaml:"roleArn,omitempty"`
-		DetectSecretsBaseline bool   `json:"detectSecretsBaseline,omitempty" yaml:"detectSecretsBaseline,omitempty"`
-		RequireMigrationTests bool   `json:"requireMigrationTests,omitempty" yaml:"requireMigrationTests,omitempty"`
+		Postgres              bool                           `json:"postgres" yaml:"postgres"`
+		UseMake               bool                           `json:"useMake,omitempty" yaml:"useMake,omitempty"`
+		RoleARN               string                         `json:"roleArn,omitempty" yaml:"roleArn,omitempty"`
+		DetectSecretsBaseline bool                           `json:"detectSecretsBaseline,omitempty" yaml:"detectSecretsBaseline,omitempty"`
+		RequireMigrationTests bool                           `json:"requireMigrationTests,omitempty" yaml:"requireMigrationTests,omitempty"`
+		IgnoreVulns           []PythonVulnerabilityException `json:"ignoreVulns,omitempty" yaml:"ignoreVulns,omitempty"`
 	} `json:"checks,omitempty" yaml:"checks,omitempty"`
+	Vorpal struct {
+		ExtraTools []string `json:"extraTools,omitempty" yaml:"extraTools,omitempty"`
+	} `json:"vorpal,omitempty" yaml:"vorpal,omitempty"`
+	Just struct {
+		ImportLocal bool `json:"importLocal,omitempty" yaml:"importLocal,omitempty"`
+	} `json:"just,omitempty" yaml:"just,omitempty"`
 }
 
 func NewPythonServiceConfig(c Config) PythonServiceConfig {
 	cfg := PythonServiceConfig{servicePublishingConfig: newServicePublishingConfig(c)}
+	cfg.Checks.Postgres = true
 	cfg.Python.Command = c.Name
 	cfg.Python.Module = strings.ReplaceAll(c.Name, "-", "_")
 	return cfg
@@ -99,6 +133,49 @@ func (c PythonServiceConfig) validate() error {
 	}
 	if c.Checks.UseMake && (c.Checks.DetectSecretsBaseline || c.Checks.RequireMigrationTests) {
 		return fmt.Errorf("checks.detectSecretsBaseline and checks.requireMigrationTests require the generated checks (checks.useMake must be false)")
+	}
+	if c.Checks.UseMake && len(c.Checks.IgnoreVulns) > 0 {
+		return fmt.Errorf("checks.ignoreVulns requires the generated checks (checks.useMake must be false)")
+	}
+	for i, entry := range c.Checks.IgnoreVulns {
+		if !pythonVulnerabilityIDPattern.MatchString(entry.ID) {
+			return fmt.Errorf("checks.ignoreVulns[%d].id must be a CVE, GHSA, or PYSEC ID", i)
+		}
+		until, err := time.Parse(time.DateOnly, entry.Until)
+		if err != nil || until.Year() == 0 || until.Format(time.DateOnly) != entry.Until {
+			return fmt.Errorf("checks.ignoreVulns[%d].until must be a YYYY-MM-DD calendar date", i)
+		}
+		if strings.TrimSpace(entry.Reason) == "" {
+			return fmt.Errorf("checks.ignoreVulns[%d].reason must not be empty", i)
+		}
+	}
+	if !c.Checks.Postgres && c.Checks.RequireMigrationTests {
+		return fmt.Errorf("checks.requireMigrationTests requires checks.postgres")
+	}
+	for _, alias := range c.Vorpal.ExtraTools {
+		if len(alias) > 255 || !pythonToolAliasPattern.MatchString(alias) {
+			return fmt.Errorf("vorpal.extraTools entry %q must be a tagged Vorpal alias such as ffmpeg:8.0.1", alias)
+		}
+	}
+	if c.Just.ImportLocal {
+		ignored, err := templates.GetIgnoredFiles(".")
+		if err != nil {
+			return fmt.Errorf("read .bcignore: %w", err)
+		}
+		if slices.Contains(ignored, "justfile") {
+			return fmt.Errorf("just.importLocal requires removing justfile from .bcignore")
+		}
+		info, err := os.Stat("justfile.local")
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("just.importLocal requires a regular justfile.local file with the repository recipes")
+		}
+		output, err := os.Stat("justfile")
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("inspect justfile: %w", err)
+		}
+		if err == nil && os.SameFile(output, info) {
+			return fmt.Errorf("just.importLocal requires justfile and justfile.local to be separate files")
+		}
 	}
 	return c.Image.validate()
 }

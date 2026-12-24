@@ -161,6 +161,7 @@ jobs:
         command -v jq >/dev/null || { echo '::error::jq is not in the Vorpal shell; the plan summary needs it'; exit 1; }
         terraform show -no-color terraform.tfplan > terraform-plan.txt
         terraform show -json terraform.tfplan | jq -r '
+            def escape_table_pipes: gsub("[|]"; "\\|");
             def action:
               (.change.actions) as $a
               | if ($a | index("delete")) and ($a | index("create")) then "Replace"
@@ -175,8 +176,8 @@ jobs:
                 "| Action | Resource |",
                 "| --- | --- |",
                 ($changes[] | if .previous_address != null
-                  then "| \(.action) | `\(.previous_address)` → `\(.address)` |"
-                  else "| \(.action) | `\(.address)` |"
+                  then "| \(.action) | `\(.previous_address | escape_table_pipes)` → `\(.address | escape_table_pipes)` |"
+                  else "| \(.action) | `\(.address | escape_table_pipes)` |"
                   end),
                 "",
                 (["Create", "Update", "Replace", "Destroy", "Move"][] as $kind
