@@ -6,11 +6,11 @@
 {{- range .ImageTargets }}
 
   push-{{ .Arch }}:
-    if: {{ $.PublishJobIf ($.SuccessfulNeeds .BuildJob) }}
+    if: {{ $.PublishJobIf ($.SuccessfulNeeds "check" .BuildJob) }}
 {{- if $.Image.GithubEnvironment }}
     environment: "{{ $.Image.GithubEnvironment }}"
 {{- end }}
-    needs: [{{ .BuildJob }}]
+    needs: [check, {{ .BuildJob }}]
     permissions:
       contents: read
       id-token: write

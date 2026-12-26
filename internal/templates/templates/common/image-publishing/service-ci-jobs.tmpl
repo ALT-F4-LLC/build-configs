@@ -34,7 +34,6 @@ jobs:
 
   build-{{ .Arch }}:
     if: {{ $.BuildJobIf }}
-    needs: [check]
     permissions:
       contents: read
 {{- if $.NeedsVorpalOIDCForPlatform .BuildJob .System }}
@@ -95,7 +94,6 @@ jobs:
 
   build:
     if: {{ .BuildJobIf }}
-    needs: [check]
     permissions:
       contents: read
 {{- if .NeedsVorpalOIDCForJob "build" }}
