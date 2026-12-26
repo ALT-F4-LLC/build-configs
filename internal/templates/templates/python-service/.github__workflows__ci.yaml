@@ -39,7 +39,6 @@ jobs:
 
   check:
     if: {{ .ForkGuardedIf "!cancelled() && !failure()" }}
-    needs: [vuln-scan]
     runs-on: {{ .RunnerForJob "check" }}
     permissions:
       contents: read
