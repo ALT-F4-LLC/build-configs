@@ -260,7 +260,7 @@ visibility: public
   over the visibility default. The legacy `altf4llc` runner remains available;
   it already carries Vorpal.
 - `public` defaults to `ubuntu-latest`. The `ubuntu-latest` and
-  `ubuntu-latest-arm64` runners provide `gh` for Vorpal release attestation.
+  `ubuntu-24.04-arm` runners provide `gh` for Vorpal release attestation.
   Each job starts `ALT-F4-LLC/setup-vorpal-action`, pinned to Vorpal 0.6.0,
   before any step that runs through the Vorpal shell. The step selects the
   `altf4llc-vorpal-registry` S3 registry, because the local registry a fresh
