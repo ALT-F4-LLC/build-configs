@@ -234,12 +234,17 @@ Generated CI runs `just test` in the `go-lambda` check job and in
 `go-library`'s test job. `typescript-frontend` runs tests in its `check`
 job when `scripts.test` is set.
 
-The job after `check` in every generated workflow needs `check`, so a failed
-check or scan blocks it: `build` in `go-cobra-cli`, `go-lambda`,
+The following jobs need `check`, so a failed check or scan blocks them:
+`build` in `go-cobra-cli`, `go-lambda`,
 `go-service` and `typescript-frontend`, `test` in `go-library`, `plan` in
 `terraform`, and `package` in
 `terraform-module`.
 Deploy and apply jobs follow those jobs, so they wait on the checks too.
+
+In `python-service`, `typescript-service`, and `rust-service`, build jobs run
+alongside `check`. Python's pull-request-only `vuln-scan` also runs
+independently. Each image push waits for both `check` and its architecture's
+build to succeed.
 
 ### Repository Visibility and Runners
 

@@ -87,10 +87,6 @@ func (c PythonServiceConfig) PublishIf() string {
 	return "${{ " + typeScriptServicePublishCondition + " }}"
 }
 
-func (c PythonServiceConfig) BuildJobIf() string {
-	return c.ForkGuardedIf(c.SuccessfulNeeds("check"))
-}
-
 func (c PythonServiceConfig) PublishJobIf(prerequisites string) string {
 	return c.ForkGuardedIf(prerequisites + " && " + typeScriptServicePublishCondition)
 }

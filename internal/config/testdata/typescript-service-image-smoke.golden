@@ -393,7 +393,6 @@ jobs:
 
   build-amd64:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    needs: [check]
     permissions:
       contents: read
     runs-on: altf4llc-k8s
@@ -455,7 +454,6 @@ jobs:
 
   build-arm64:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    needs: [check]
     permissions:
       contents: read
     runs-on: altf4llc-k8s-arm64
@@ -518,7 +516,7 @@ jobs:
 
   push-amd64:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) }}
-    needs: [build-amd64]
+    needs: [check, build-amd64]
     permissions:
       contents: read
       id-token: write
@@ -575,7 +573,7 @@ jobs:
 
   push-arm64:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) }}
-    needs: [build-arm64]
+    needs: [check, build-arm64]
     permissions:
       contents: read
       id-token: write
