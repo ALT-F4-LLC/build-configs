@@ -46,7 +46,7 @@ const (
 	// PublicRunner is the GitHub-hosted runner public repositories run on.
 	PublicRunner = "ubuntu-latest"
 	// PublicARM64Runner is the GitHub-hosted ARM64 runner for public repositories.
-	PublicARM64Runner = "ubuntu-latest-arm64"
+	PublicARM64Runner = "ubuntu-24.04-arm"
 	// setupVorpalAction installs and starts Vorpal on a runner that lacks it.
 	setupVorpalAction = "ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16"
 	// hostedVorpalVersion is the Vorpal release the setup action installs. The

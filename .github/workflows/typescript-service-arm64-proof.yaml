@@ -27,7 +27,7 @@ jobs:
             runner: ubuntu-latest
           - system: aarch64-linux
             arch: arm64
-            runner: ubuntu-latest-arm64
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read

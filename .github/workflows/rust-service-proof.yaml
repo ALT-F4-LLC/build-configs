@@ -25,7 +25,7 @@ jobs:
             runner: ubuntu-latest
           - arch: arm64
             host: aarch64
-            runner: ubuntu-latest-arm64
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -123,7 +123,7 @@ jobs:
   push-arm64:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     needs: package-image
-    runs-on: ubuntu-latest-arm64
+    runs-on: ubuntu-24.04-arm
     permissions: {}
     steps:
       - run: exit 1
