@@ -34,7 +34,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
         with:
@@ -65,7 +65,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
       - run: just package-image
@@ -130,7 +130,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
       - run: just package-image
@@ -197,7 +197,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -257,7 +257,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -319,7 +319,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
       - name: Prepare Vorpal environment

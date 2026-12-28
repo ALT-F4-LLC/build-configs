@@ -141,7 +141,7 @@ func assertSetupAction(t *testing.T, name string, setup visibilityStep) {
 		t.Errorf("job %s setup step uses %q, want %q", name, setup.Uses, visibilitySetupAction)
 	}
 	for key, want := range map[string]string{
-		"version":                    "0.6.0",
+		"version":                    "0.6.1",
 		"registry-backend":           "s3",
 		"registry-backend-s3-bucket": "altf4llc-vorpal-registry",
 	} {

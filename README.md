@@ -66,8 +66,9 @@ parameters:
 ```
 
 The templates do not generate `Vorpal.lock`. Copy it from a repository using
-the same Vorpal SDK version (currently `terraform-github` for SDK 0.6.0), commit
-it, and let CI run. Do not generate `Vorpal.lock` locally.
+the same Vorpal SDK version (currently `terraform-github` for SDK 0.6.0, whose
+sources SDK 0.6.1 does not change), commit it, and let CI run. Do not generate
+`Vorpal.lock` locally.
 
 ## Development
 
@@ -157,14 +158,16 @@ Every Go template's `justfile` carries the recipes this repository's own
   and `bun.lock` are written as a pair: with either one present or listed in
   `.bcignore`, or with a `bun.lockb`, `package-lock.json`, `yarn.lock` or
   `pnpm-lock.yaml` present, neither is written, and you add
-  `@altf4llc/vorpal-sdk` 0.6.0 yourself and run `bun install`. The pair pins
-  `@altf4llc/vorpal-sdk` 0.6.0, `typescript` 7.0.2 and `@types/bun` 1.4.4,
+  `@altf4llc/vorpal-sdk` 0.6.1 yourself and run `bun install`. The pair pins
+  `@altf4llc/vorpal-sdk` 0.6.1, `typescript` 7.0.2 and `@types/bun` 1.4.4,
   named for the repository. The lock is the `bun.lock` the Vorpal CLI ships
-  at its 0.6.0 tag in its TypeScript template, with every package pinned by
-  integrity hash; `bun install --frozen-lockfile` accepts it and a plain
-  `bun install` leaves it unchanged on bun 1.4.4. Then copy `Vorpal.lock` from
-  a repository using the same Vorpal SDK version (currently `terraform-github`
-  for SDK 0.6.0), commit it, and let CI run. Do not run `vorpal prepare`
+  at its 0.6.1 tag in its TypeScript template, with the SDK entry moved to
+  0.6.1 and every package pinned by integrity hash;
+  `bun install --frozen-lockfile` accepts it and a plain `bun install` leaves
+  it unchanged on bun 1.4.4. Then copy `Vorpal.lock` from a repository using
+  the same Vorpal SDK version (currently `terraform-github` for SDK 0.6.0,
+  whose sources SDK 0.6.1 does not change), commit it, and let CI run. Do not
+  run `vorpal prepare`
   locally; the program declares only the development environment. `.gitignore`
   ignores `node_modules`. There
   is no `vorpal.script`, which the Vorpal CLI reads only for a Go config
@@ -266,7 +269,7 @@ visibility: public
   it already carries Vorpal.
 - `public` defaults to `ubuntu-latest`. The `ubuntu-latest` and
   `ubuntu-24.04-arm` runners provide `gh` for Vorpal release attestation.
-  Each job starts `ALT-F4-LLC/setup-vorpal-action`, pinned to Vorpal 0.6.0,
+  Each job starts `ALT-F4-LLC/setup-vorpal-action`, pinned to Vorpal 0.6.1,
   before any step that runs through the Vorpal shell. The step selects the
   `altf4llc-vorpal-registry` S3 registry, because the local registry a fresh
   runner starts holds none of the tool aliases the development environment
@@ -928,7 +931,7 @@ or later for a build that attaches the private module credential, as
 
 ### `python-service`
 
-`python-service` uses Vorpal 0.6.0 and uv to build a Python package with a
+`python-service` uses Vorpal 0.6.1 and uv to build a Python package with a
 runnable module under `src/`. Provide the application's `pyproject.toml`
 and committed `uv.lock`. Generation scaffolds the Bun files for the Vorpal
 build program on first use. Set `parameters.python.module` when the import
@@ -1014,13 +1017,13 @@ the core utilities used by the launcher. List root-level runtime files in
 `parameters.python.runtimeFiles` to install them next to `site-packages` in
 the runtime artifact.
 
-Vorpal 0.6.0 leaves image configuration empty. Run the image with an
+Vorpal 0.6.1 leaves image configuration empty. Run the image with an
 explicit command such as `/usr/local/bin/my-service` and supply environment
 variables and writable mounts in the container runtime.
 
 ### `rust-service`
 
-`rust-service` builds one root Cargo package with Vorpal 0.6.0. Provide
+`rust-service` builds one root Cargo package with Vorpal 0.6.1. Provide
 `Cargo.toml`, a committed `Cargo.lock` and Rust sources under `src/`. Set
 `parameters.binary` when the Cargo binary target differs from `name`. The
 release artifact contains that binary. Generation adds the TypeScript Vorpal
@@ -1055,7 +1058,7 @@ Pull requests from the same repository run checks and build images. A push to
 their digests into a multi-platform tag. ECR authentication uses OIDC on
 publish jobs. See the [Rust service proof configuration](./examples/rust-service-proof/build-configs.yaml).
 
-#### Known Limits with Vorpal 0.6.0
+#### Known Limits with Vorpal 0.6.1
 
 - An explicit `[lib]` with the inferred `src/lib.rs` path breaks binary and
   image packaging. The SDK's vendor step stages only `Cargo.toml` and
@@ -1068,9 +1071,9 @@ publish jobs. See the [Rust service proof configuration](./examples/rust-service
 
 `typescript-service` builds Bun/TypeScript services with the Vorpal TypeScript
 SDK and packages them into `OciImage` artifacts; it does not use a Dockerfile.
-The consumer must provide `@altf4llc/vorpal-sdk` 0.6.0 in `dependencies`, and
+The consumer must provide `@altf4llc/vorpal-sdk` 0.6.1 in `dependencies`, and
 TypeScript 7.0.2 and `@types/bun` 1.4.4 in `devDependencies` in its own
-`package.json`. The generated program is typechecked against SDK 0.6.0 under a
+`package.json`. The generated program is typechecked against SDK 0.6.1 under a
 strict TypeScript configuration. The ARM64 proof pins these versions. The
 consumer owns `package.json`, `bun.lock`, `tsconfig.json` and service source;
 the template does not generate a package manifest or application lock.
@@ -1183,7 +1186,7 @@ compiles it with `bun build --compile` from `bun.lock`, `package.json`,
 `tsconfig.json` and `src/vorpal.ts`, so the repository needs no Go and no
 `go.mod`. The template does not write `package.json`: add
 `@altf4llc/vorpal-sdk` as a devDependency yourself. The program is written
-against 0.6.0; other versions are untested. 0.6.0 does not export the SDK's
+against 0.6.1; other versions are untested. 0.6.1 does not export the SDK's
 `Bun` builder, so the program defines bun 1.4.4 with the same inputs. An SDK
 upgrade that changes the SDK's bun leaves the build step on 1.4.4 and the
 development environment on the new version. Compiling the program runs
@@ -1249,7 +1252,7 @@ the frontend artifact's source, so editing it never rebuilds the frontend.
   and verify the frozen install:
 
   ```sh
-  bun add --dev @altf4llc/vorpal-sdk@0.6.0
+  bun add --dev @altf4llc/vorpal-sdk@0.6.1
   bun install --save-text-lockfile --lockfile-only
   bun install --frozen-lockfile
   ```

@@ -10,7 +10,7 @@
     "start": "bun run src/main.ts"
   },
   "dependencies": {
-    "@altf4llc/vorpal-sdk": "0.6.0"
+    "@altf4llc/vorpal-sdk": "0.6.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.0",

@@ -45,7 +45,7 @@ jobs:
       - name: Set up Vorpal with S3 registry
         uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
         with:
-          version: "0.6.0"
+          version: "0.6.1"
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
 
@@ -98,7 +98,7 @@ jobs:
       - name: Set up Vorpal with S3 registry
         uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
         with:
-          version: "0.6.0"
+          version: "0.6.1"
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
 
@@ -164,7 +164,7 @@ jobs:
       - name: Set up Vorpal with S3 registry
         uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
         with:
-          version: "0.6.0"
+          version: "0.6.1"
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
 
@@ -210,7 +210,7 @@ jobs:
       - name: Set up Vorpal with S3 registry
         uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
         with:
-          version: "0.6.0"
+          version: "0.6.1"
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
 
@@ -255,7 +255,7 @@ jobs:
       - name: Set up Vorpal with S3 registry
         uses: ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16
         with:
-          version: "0.6.0"
+          version: "0.6.1"
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
 

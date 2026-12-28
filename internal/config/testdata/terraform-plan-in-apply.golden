@@ -103,7 +103,7 @@ jobs:
       with:
         registry-backend: s3
         registry-backend-s3-bucket: altf4llc-vorpal-registry
-        version: 0.6.0
+        version: 0.6.1
 
     - uses: actions/checkout@v7
       with:
@@ -151,7 +151,7 @@ jobs:
       with:
         registry-backend: s3
         registry-backend-s3-bucket: altf4llc-vorpal-registry
-        version: 0.6.0
+        version: 0.6.1
 
     - uses: aws-actions/configure-aws-credentials@v6
       if: needs.check.result == 'success'
@@ -356,7 +356,7 @@ jobs:
       with:
         registry-backend: s3
         registry-backend-s3-bucket: altf4llc-vorpal-registry
-        version: 0.6.0
+        version: 0.6.1
 
     - uses: aws-actions/configure-aws-credentials@v6
       with:
@@ -480,7 +480,7 @@ entrypoint = "src/vorpal.ts"
     "": {
       "name": "example",
       "dependencies": {
-        "@altf4llc/vorpal-sdk": "0.6.0",
+        "@altf4llc/vorpal-sdk": "0.6.1",
       },
       "devDependencies": {
         "@types/bun": "1.4.4",
@@ -489,7 +489,7 @@ entrypoint = "src/vorpal.ts"
     },
   },
   "packages": {
-    "@altf4llc/vorpal-sdk": ["@altf4llc/vorpal-sdk@0.6.0", "", { "dependencies": { "@bufbuild/protobuf": "2.17.0", "@grpc/grpc-js": "1.14.7", "smol-toml": "1.9.1" } }, "sha512-WtSqv3dGtoODL673S67FO1vZtlF5EVuTucQtF2pPZur7G+vJkvolcYvjyxW0+LsTPoXpcUnibvNFRX/2qvXnsQ=="],
+    "@altf4llc/vorpal-sdk": ["@altf4llc/vorpal-sdk@0.6.1", "", { "dependencies": { "@bufbuild/protobuf": "2.17.0", "@grpc/grpc-js": "1.14.7", "smol-toml": "1.9.1" } }, "sha512-5GbWabpLa3qdbAbVgoijTlR0D8cusYKIyCuKqU6N5OYv2ZBmQyJqUAj5dXenRwgdsJwmBQE5Nkgi1/1MgLdfmw=="],
 
     "@bufbuild/protobuf": ["@bufbuild/protobuf@2.17.0", "", {}, "sha512-hcPkSz6D7MiTU/5VBBhK+kxaYDoOdQ6yJRFJ3kS8Nydp+VZXfg1vrpABKPNod8bXMufsVCmiUJVIKFzCzta4uw=="],
 
@@ -657,7 +657,7 @@ apply:
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@altf4llc/vorpal-sdk": "0.6.0"
+    "@altf4llc/vorpal-sdk": "0.6.1"
   },
   "devDependencies": {
     "@types/bun": "1.4.4",

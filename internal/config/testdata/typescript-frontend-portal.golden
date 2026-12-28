@@ -90,7 +90,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
         with:
@@ -118,7 +118,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
       - run: just generate
@@ -249,7 +249,7 @@ const buildScript = [
 ].join("\n");
 
 // bunVersion and buildBun copy the SDK's Bun builder, which
-// @altf4llc/vorpal-sdk 0.6.0 does not export. The inputs match it, so this
+// @altf4llc/vorpal-sdk 0.6.1 does not export. The inputs match it, so this
 // is the bun the development environment already carries.
 const bunVersion = "1.4.4";
 const bunArtifact = "bun";
