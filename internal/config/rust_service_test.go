@@ -203,7 +203,7 @@ esac
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	const image = "example.invalid/service:abcdef0-arm64"
 	const update = "lambda update-function-code --function-name example-worker --image-uri " + image + " --query CodeSha256 --output text"
-	const wait = "lambda wait function-updated-v2 --function-name example-worker"
+	const wait = "lambda wait function-updated --function-name example-worker"
 	for _, tc := range []struct {
 		name, fail, want string
 	}{

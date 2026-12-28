@@ -631,7 +631,7 @@ merge-image registry:
 [positional-arguments]
 deploy function image_uri:
     aws lambda update-function-code --function-name "$1" --image-uri "$2" --query CodeSha256 --output text
-    aws lambda wait function-updated-v2 --function-name "$1"
+    aws lambda wait function-updated --function-name "$1"
 -- out/package.json --
 {
   "name": "example-service",
