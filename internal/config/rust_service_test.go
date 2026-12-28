@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -169,6 +170,61 @@ parameters:
 			want := "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && needs." + tc.publish + ".result == 'success' && (always() || github.actor == 'example')) }}"
 			if job.If != want {
 				t.Fatalf("deploy condition = %q, want %q", job.If, want)
+			}
+		})
+	}
+}
+
+func TestRustServiceLambdaDeployWaitsForUpdate(t *testing.T) {
+	if _, err := exec.LookPath("just"); err != nil {
+		t.Skip("just is required to run the generated recipe")
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	cfg := NewRustServiceConfig(Config{Name: "example"})
+	cfg.Image.Repository = "example/service"
+	cfg.Image.RoleARN = "arn:aws:iam::000000000000:role/publish"
+	cfg.Image.Platforms = []string{"aarch64-linux"}
+	cfg.Deploy = []rustServiceDeployment{{
+		DeployConfig: DeployConfig{Environment: "staging", RoleARN: cfg.Image.RoleARN, Region: cfg.Image.Region},
+		Functions:    []string{"example-worker"},
+	}}
+	if err := cfg.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	writeVorpalShellTestExecutable(t, filepath.Join(root, "aws"), `#!/bin/sh
+printf '%s\n' "$*" >> "$AWS_CALLS"
+case "$2" in
+  update-function-code|wait) test "$2" != "$FAIL_OPERATION" ;;
+  *) exit 2 ;;
+esac
+`)
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const image = "example.invalid/service:abcdef0-arm64"
+	const update = "lambda update-function-code --function-name example-worker --image-uri " + image + " --query CodeSha256 --output text"
+	const wait = "lambda wait function-updated-v2 --function-name example-worker"
+	for _, tc := range []struct {
+		name, fail, want string
+	}{
+		{"success", "", update + "\n" + wait},
+		{"update fails", "update-function-code", update},
+		{"wait fails", "wait", update + "\n" + wait},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FAIL_OPERATION", tc.fail)
+			log := filepath.Join(t.TempDir(), "aws-calls")
+			t.Setenv("AWS_CALLS", log)
+			out, runErr := exec.Command("just", "deploy", "example-worker", image).CombinedOutput()
+			if (runErr != nil) != (tc.fail != "") {
+				t.Fatalf("deploy error = %v for failing operation %q:\n%s", runErr, tc.fail, out)
+			}
+			calls, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(string(calls)); got != tc.want {
+				t.Errorf("AWS calls = %q, want %q", got, tc.want)
 			}
 		})
 	}

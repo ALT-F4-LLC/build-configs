@@ -1094,9 +1094,11 @@ the functions with the architecture-specific commit tag, not the
 multi-platform image index. Set `platform` if the image builds for both
 architectures; otherwise it defaults to the sole image platform. The
 functions must already use the selected architecture and have their image
-commands configured. The deploy role must be allowed to update those
-functions, and the functions must be in the image's region. The entries
-also accept the `go-lambda` settings `account`, `region` and `if`.
+commands configured and be in the image's region. The deploy waits for
+Lambda to apply each update; the deploy role needs
+`lambda:UpdateFunctionCode` and `lambda:GetFunctionConfiguration` on those
+functions. The entries also accept the `go-lambda` settings `account`,
+`region` and `if`.
 
 #### Known Limits with Vorpal 0.6.1
 
