@@ -1,0 +1,16 @@
+[package]
+name = "consumer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "workspace-consumer"
+path = "src/bin/consumer.rs"
+
+[dependencies]
+producer = { path = "../producer" }
+shared = { path = "../shared" }

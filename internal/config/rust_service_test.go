@@ -19,6 +19,26 @@ func TestRustServiceSnapshots(t *testing.T) {
 			name: "image",
 			yaml: "parameters:\n  binary: service-bin\n  vorpal:\n    includes: [proto]\n  image:\n    repository: example/service\n    roleArn: arn:aws:iam::000000000000:role/publish\n",
 		},
+		{
+			name: "workspace-lambda",
+			yaml: `parameters:
+  programs:
+    - {name: worker, package: worker-app}
+    - {name: subscriber, package: subscriber-app}
+  packages: [shared-lib]
+  vorpal:
+    includes: [apps, lib]
+  image:
+    repository: example/workspace
+    roleArn: arn:aws:iam::000000000000:role/publish
+    platforms: [aarch64-linux]
+  deploy:
+    - environment: staging
+      githubEnvironment: lambda-staging
+      roleArn: arn:aws:iam::000000000000:role/deploy
+      functions: [example-worker, example-subscriber]
+`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			golden, err := filepath.Abs(filepath.Join("testdata", "rust-service-"+tc.name+".golden"))
@@ -70,7 +90,7 @@ func TestRustServiceProofPublishGates(t *testing.T) {
 	for _, step := range proof.Jobs["package-image"].Steps {
 		if strings.Contains(step.Run, "vorpal build --path "+cfg.DevEnvironment()) &&
 			strings.Contains(step.Run, "docker run") &&
-			strings.Contains(step.Run, "just check") {
+			strings.Contains(step.Run, "just build test lint") {
 			isolatedCheck = true
 		}
 	}
@@ -111,6 +131,77 @@ func TestRustServiceProofPublishGates(t *testing.T) {
 		if got := private.Jobs[job].Permissions["id-token"]; got != "" {
 			t.Errorf("%s grants id-token: %s", job, got)
 		}
+	}
+}
+
+func TestRustServiceLambdaDeployRequiresCheckAndPublish(t *testing.T) {
+	for _, tc := range []struct {
+		name, platforms, platform, publish string
+	}{
+		{name: "single-amd64", platforms: "x86_64-linux", publish: "push-amd64"},
+		{name: "single-arm64", platforms: "aarch64-linux", publish: "push-arm64"},
+		{name: "multi-platform", platforms: "x86_64-linux, aarch64-linux", platform: "      platform: aarch64-linux\n", publish: "merge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg Config
+			input := `name: example
+template: rust-service
+parameters:
+  image:
+    repository: example/service
+    roleArn: arn:aws:iam::000000000000:role/publish
+    platforms: [` + tc.platforms + `]
+  deploy:
+    - environment: staging
+      roleArn: arn:aws:iam::000000000000:role/deploy
+      functions: [example-worker]
+      if: ${{ always() || github.actor == 'example' }}
+` + tc.platform
+			if err := yaml.Unmarshal([]byte(input), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			workflow := visibilityRender(t, cfg, ".github/workflows/ci.yaml")
+			job := workflow.Jobs["deploy-staging"]
+			needs, ok := job.Needs.([]any)
+			if !ok || len(needs) != 2 || needs[0] != "check" || needs[1] != tc.publish {
+				t.Fatalf("deploy needs = %v, want [check, %s]", job.Needs, tc.publish)
+			}
+			want := "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && needs." + tc.publish + ".result == 'success' && (always() || github.actor == 'example')) }}"
+			if job.If != want {
+				t.Fatalf("deploy condition = %q, want %q", job.If, want)
+			}
+		})
+	}
+}
+
+func TestRustServiceRejectsInvalidWorkspaceOrDeploy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*RustServiceConfig)
+		want string
+	}{
+		{"empty programs", func(c *RustServiceConfig) { c.Programs = []rustServiceProgram{} }, "at least one program"},
+		{"packages only", func(c *RustServiceConfig) { c.Packages = []string{"shared"} }, "at least one program"},
+		{"invalid package", func(c *RustServiceConfig) { c.Programs = []rustServiceProgram{{Name: "worker", Package: "../app"}} }, "package"},
+		{"duplicate program", func(c *RustServiceConfig) {
+			c.Programs = []rustServiceProgram{{Name: "worker", Package: "app"}, {Name: "worker", Package: "another"}}
+		}, "duplicate binary"},
+		{"deploy without image", func(c *RustServiceConfig) {
+			c.Deploy = []rustServiceDeployment{{DeployConfig: DeployConfig{Environment: "staging"}}}
+		}, "requires image.repository"},
+		{"deploy without functions", func(c *RustServiceConfig) {
+			c.Image.Repository, c.Image.RoleARN = "example/service", "arn:aws:iam::000000000000:role/publish"
+			c.Image.Platforms = []string{"aarch64-linux"}
+			c.Deploy = []rustServiceDeployment{{DeployConfig: DeployConfig{Environment: "staging", RoleARN: c.Image.RoleARN, Region: c.Image.Region}}}
+		}, "at least one Lambda function"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewRustServiceConfig(Config{Name: "example"})
+			tc.edit(&cfg)
+			if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validate() = %v, want an error containing %q", err, tc.want)
+			}
+		})
 	}
 }
 

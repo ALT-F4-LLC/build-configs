@@ -1,0 +1,15 @@
+[package]
+name = "producer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "workspace-producer"
+path = "src/bin/producer.rs"
+
+[dependencies]
+shared = { path = "../shared" }

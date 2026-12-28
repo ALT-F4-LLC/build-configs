@@ -1,0 +1,80 @@
+name: rust-workspace-generated-image-proof
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/rust-workspace-proof.yaml
+      - examples/rust-workspace-proof/**
+      - cmd/build-configs/**
+      - go.mod
+      - go.sum
+      - internal/cli/**
+      - internal/config/**
+      - internal/templates/**
+
+jobs:
+  package-image:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: examples/rust-workspace-proof
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Generate the Rust workspace template
+        run: go run ../../cmd/build-configs generate
+      - name: Check generated example for drift
+        run: |
+          drift=$(git status --porcelain --untracked-files=all -- .)
+          if [[ -n "$drift" ]]; then
+            printf 'Generated example differs from the checked-in files:\n%s\n' "$drift" >&2
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          audience: sts.amazonaws.com
+          aws-region: us-west-2
+          role-to-assume: arn:aws:iam::677459762413:role/altf4llc-gha-build-configs-vorpal
+      - uses: ALT-F4-LLC/setup-vorpal-action@0.2.1
+        with:
+          registry-backend: s3
+          registry-backend-s3-bucket: altf4llc-vorpal-registry
+          version: 0.6.1
+      - name: Check the workspace
+        run: just check
+        shell: bash .github/vorpal-shell.sh {0}
+      - name: Build the OCI image
+        run: just package-image
+        shell: bash .github/vorpal-shell.sh {0}
+      - name: Run both programs from the same native ARM64 image
+        run: |
+          set -euo pipefail
+          image=rust-workspace-proof-image:latest
+          test "$(uname -m)" = aarch64
+          daemon_arch=$(docker info --format '{{.Architecture}}')
+          [[ "$daemon_arch" == aarch64 || "$daemon_arch" == arm64 ]]
+          docker image load --input dist/rust-workspace-proof-image/image.tar
+          image_arch=$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')
+          test "$image_arch" = linux/arm64
+          for program in producer consumer; do
+            output=$(docker run --rm --network none --entrypoint "/usr/local/bin/workspace-$program" "$image")
+            printf '%s (%s): %s\n' "$image" "$image_arch" "$output"
+            test "$output" = "rust-workspace-proof: $program"
+          done
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-workspace-proof-vorpal-lock
+          path: examples/rust-workspace-proof/Vorpal.lock
+          if-no-files-found: error
+          retention-days: 1
