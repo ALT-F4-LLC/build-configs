@@ -16,6 +16,7 @@ const RustServiceName = "rust-service"
 const rustServicePublishCondition = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 
 var rustServiceLambdaFunctionNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+var rustServiceLambdaPayloadPathPattern = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
 
 // RustServiceConfig builds Cargo programs into a Vorpal artifact and can
 // package them in one image for ECR.
@@ -37,20 +38,27 @@ type rustServiceProgram struct {
 
 type rustServiceDeployment struct {
 	DeployConfig
-	Functions []string `json:"functions" yaml:"functions"`
-	Platform  string   `json:"platform,omitempty" yaml:"platform,omitempty"`
+	Functions        []string                 `json:"functions" yaml:"functions"`
+	Platform         string                   `json:"platform,omitempty" yaml:"platform,omitempty"`
+	PostDeployInvoke *rustServiceLambdaInvoke `json:"postDeployInvoke,omitempty" yaml:"postDeployInvoke,omitempty"`
+}
+
+type rustServiceLambdaInvoke struct {
+	Function    string `json:"function" yaml:"function"`
+	PayloadFile string `json:"payloadFile,omitempty" yaml:"payloadFile,omitempty"`
 }
 
 func (d *rustServiceDeployment) UnmarshalJSON(data []byte) error {
 	type imageDeploy struct {
-		Functions []string `json:"functions"`
-		Platform  string   `json:"platform"`
+		Functions        []string                 `json:"functions"`
+		Platform         string                   `json:"platform"`
+		PostDeployInvoke *rustServiceLambdaInvoke `json:"postDeployInvoke"`
 	}
 	var image imageDeploy
 	if err := json.Unmarshal(data, &image); err != nil {
 		return err
 	}
-	d.Functions, d.Platform = image.Functions, image.Platform
+	d.Functions, d.Platform, d.PostDeployInvoke = image.Functions, image.Platform, image.PostDeployInvoke
 	return json.Unmarshal(data, &d.DeployConfig)
 }
 
@@ -187,6 +195,14 @@ func (c RustServiceConfig) validate() error {
 		for _, name := range d.Functions {
 			if !rustServiceLambdaFunctionNamePattern.MatchString(name) {
 				return fmt.Errorf("deploy %q contains invalid Lambda function name %q", d.Environment, name)
+			}
+		}
+		if hook := d.PostDeployInvoke; hook != nil {
+			if !rustServiceLambdaFunctionNamePattern.MatchString(hook.Function) {
+				return fmt.Errorf("deploy %q postDeployInvoke contains invalid Lambda function name %q", d.Environment, hook.Function)
+			}
+			if path := hook.PayloadFile; path != "" && (path == "." || !fs.ValidPath(path) || !rustServiceLambdaPayloadPathPattern.MatchString(path)) {
+				return fmt.Errorf("deploy %q postDeployInvoke.payloadFile %q must be a repository-relative path using letters, digits, dots, underscores, hyphens and slashes", d.Environment, path)
 			}
 		}
 	}
