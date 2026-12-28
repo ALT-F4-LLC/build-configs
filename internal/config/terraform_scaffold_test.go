@@ -97,8 +97,8 @@ func TestTerraformScaffoldWritesBunProject(t *testing.T) {
 			if pkg.Name != "demo-infra" || !pkg.Private || pkg.Type != "module" {
 				t.Errorf("package.json = %+v, want name demo-infra, private, type module", pkg)
 			}
-			if got := pkg.Dependencies["@altf4llc/vorpal-sdk"]; got != "0.6.0" {
-				t.Errorf("@altf4llc/vorpal-sdk = %q, want the exact version 0.6.0", got)
+			if got := pkg.Dependencies["@altf4llc/vorpal-sdk"]; got != "0.6.1" {
+				t.Errorf("@altf4llc/vorpal-sdk = %q, want the exact version 0.6.1", got)
 			}
 			for name, version := range pkg.Dependencies {
 				if strings.ContainsAny(version, "^~*<>= ") {
@@ -350,7 +350,7 @@ const terraformScaffoldCopiedTerraformGitHubBunLock = `{
     "": {
       "name": "terraform-github",
       "dependencies": {
-        "@altf4llc/vorpal-sdk": "0.6.0",
+        "@altf4llc/vorpal-sdk": "0.6.1",
         "custom": "1.0.0",
       },
       "devDependencies": {
@@ -393,8 +393,8 @@ func TestTerraformScaffoldRefreshesPackageMetadataWithoutTouchingBunLock(t *test
 	if pkg.Name != "terraform-entra" || pkg.Scripts["start"] != "bun run src/main.ts" || pkg.Dependencies["custom"] != "1.0.0" {
 		t.Errorf("refresh changed user-owned package metadata: %+v", pkg)
 	}
-	if got := pkg.Dependencies["@altf4llc/vorpal-sdk"]; got != "0.6.0" {
-		t.Errorf("Vorpal SDK = %q, want 0.6.0", got)
+	if got := pkg.Dependencies["@altf4llc/vorpal-sdk"]; got != "0.6.1" {
+		t.Errorf("Vorpal SDK = %q, want 0.6.1", got)
 	}
 	if got := pkg.DevDependencies["@types/bun"]; got != "1.4.4" {
 		t.Errorf("@types/bun = %q, want 1.4.4", got)
@@ -429,7 +429,7 @@ func TestTerraformScaffoldRefreshesPackageMetadataWithoutTouchingBunLock(t *test
 
 func TestTerraformScaffoldRefreshRejectsIncompatibleBunLockWithoutWrites(t *testing.T) {
 	packageJSON := strings.NewReplacer(
-		"\"@altf4llc/vorpal-sdk\": \"0.4.1\"", "\"@altf4llc/vorpal-sdk\": \"0.6.0\"",
+		"\"@altf4llc/vorpal-sdk\": \"0.4.1\"", "\"@altf4llc/vorpal-sdk\": \"0.6.1\"",
 		"\"@types/bun\": \"1.3.13\"", "\"@types/bun\": \"1.4.4\"",
 		"\"typescript\": \"6.0.3\"", "\"typescript\": \"7.0.3\"",
 	).Replace(terraformScaffoldRefreshPackageJSON)
@@ -471,7 +471,7 @@ func TestTerraformScaffoldRefreshRejectsInvalidOrMissingBunLockMetadataWithoutWr
 		},
 		{
 			name:    `missing managed dependency`,
-			bunLock: `{"workspaces": {"": {"dependencies": {"@altf4llc/vorpal-sdk": "0.6.0",}, "devDependencies": {"@types/bun": "1.4.4",},},},}`,
+			bunLock: `{"workspaces": {"": {"dependencies": {"@altf4llc/vorpal-sdk": "0.6.1",}, "devDependencies": {"@types/bun": "1.4.4",},},},}`,
 			wantMessages: []string{
 				`missing scaffold-managed devDependencies entry "typescript"`,
 				`copy a compatible bun.lock`,

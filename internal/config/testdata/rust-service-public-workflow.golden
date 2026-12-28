@@ -33,7 +33,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
         with:
@@ -64,7 +64,7 @@ jobs:
         with:
           registry-backend: s3
           registry-backend-s3-bucket: altf4llc-vorpal-registry
-          version: 0.6.0
+          version: 0.6.1
 
       - uses: actions/checkout@v7
       - run: just package-all

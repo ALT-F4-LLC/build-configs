@@ -51,7 +51,7 @@ const (
 	setupVorpalAction = "ALT-F4-LLC/setup-vorpal-action@fd4e00be8a7914a7a6b02f9fae6c132929c08b16"
 	// hostedVorpalVersion is the Vorpal release the setup action installs. The
 	// templates are written and tested against it.
-	hostedVorpalVersion  = "0.6.0"
+	hostedVorpalVersion  = "0.6.1"
 	githubCLIVersion     = "2.106.0"
 	githubCLISHA256X64   = "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
 	githubCLISHA256ARM64 = "5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67"
