@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,6 +14,8 @@ import (
 const RustServiceName = "rust-service"
 
 const rustServicePublishCondition = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+var rustServiceLambdaFunctionNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 // RustServiceConfig builds Cargo programs into a Vorpal artifact and can
 // package them in one image for ECR.
@@ -182,7 +185,7 @@ func (c RustServiceConfig) validate() error {
 			return fmt.Errorf("deploy %q requires at least one Lambda function", d.Environment)
 		}
 		for _, name := range d.Functions {
-			if !goServiceEnvironmentPattern.MatchString(name) || len(name) > 64 {
+			if !rustServiceLambdaFunctionNamePattern.MatchString(name) {
 				return fmt.Errorf("deploy %q contains invalid Lambda function name %q", d.Environment, name)
 			}
 		}

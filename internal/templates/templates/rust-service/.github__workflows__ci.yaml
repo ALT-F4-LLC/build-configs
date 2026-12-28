@@ -51,7 +51,7 @@ concurrency:
           set -euo pipefail
           image_uri="{{ $.Registry }}/{{ $.Image.Repository }}:${GITHUB_SHA:0:7}-{{ $.DeployArch . }}"
 {{- range .Functions }}
-          just deploy {{ $.ShellQuotedPath . }} "$image_uri"
+          just -- deploy {{ $.ShellQuotedPath . }} "$image_uri"
 {{- end }}
         shell: bash .github/vorpal-shell.sh {0}
 {{ end -}}

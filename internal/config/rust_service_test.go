@@ -202,8 +202,9 @@ esac
 `)
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	const image = "example.invalid/service:abcdef0-arm64"
-	const update = "lambda update-function-code --function-name example-worker --image-uri " + image + " --query CodeSha256 --output text"
-	const wait = "lambda wait function-updated --function-name example-worker"
+	const function = "-worker"
+	const update = "lambda update-function-code --function-name=" + function + " --image-uri " + image + " --query CodeSha256 --output text"
+	const wait = "lambda wait function-updated --function-name=" + function
 	for _, tc := range []struct {
 		name, fail, want string
 	}{
@@ -215,11 +216,11 @@ esac
 			t.Setenv("FAIL_OPERATION", tc.fail)
 			log := filepath.Join(t.TempDir(), "aws-calls")
 			t.Setenv("AWS_CALLS", log)
-			out, runErr := exec.Command("just", "deploy", "example-worker", image).CombinedOutput()
+			out, runErr := exec.Command("just", "--", "deploy", function, image).CombinedOutput()
 			if (runErr != nil) != (tc.fail != "") {
 				t.Fatalf("deploy error = %v for failing operation %q:\n%s", runErr, tc.fail, out)
 			}
-			calls, err := os.ReadFile(log)
+			calls, err := os.ReadFile(log) //nolint:gosec // the AWS stub writes this test-local log
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -256,6 +257,41 @@ func TestRustServiceRejectsInvalidWorkspaceOrDeploy(t *testing.T) {
 			tc.edit(&cfg)
 			if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("validate() = %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRustServiceLambdaFunctionNames(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		valid bool
+	}{
+		{"worker", true},
+		{"2fa-worker", true},
+		{"_worker", true},
+		{"-worker", true},
+		{"Worker", true},
+		{strings.Repeat("x", 64), true},
+		{strings.Repeat("x", 65), false},
+		{"", false},
+		{"worker/name", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewRustServiceConfig(Config{Name: "example"})
+			cfg.Image.Repository = "example/service"
+			cfg.Image.RoleARN = "arn:aws:iam::000000000000:role/publish"
+			cfg.Image.Platforms = []string{"aarch64-linux"}
+			cfg.Deploy = []rustServiceDeployment{{
+				DeployConfig: DeployConfig{Environment: "staging", RoleARN: cfg.Image.RoleARN, Region: cfg.Image.Region},
+				Functions:    []string{tc.name},
+			}}
+			err := cfg.validate()
+			if tc.valid && err != nil {
+				t.Fatalf("valid Lambda function name rejected: %v", err)
+			}
+			if !tc.valid && (err == nil || !strings.Contains(err.Error(), "invalid Lambda function name")) {
+				t.Fatalf("expected invalid Lambda function name error, got %v", err)
 			}
 		})
 	}
