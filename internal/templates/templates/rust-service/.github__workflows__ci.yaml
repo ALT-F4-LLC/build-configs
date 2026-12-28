@@ -53,5 +53,17 @@ concurrency:
 {{- range .Functions }}
           just -- deploy {{ $.ShellQuotedPath . }} "$image_uri"
 {{- end }}
+{{- with .PostDeployInvoke }}
+          function_error=$(AWS_MAX_ATTEMPTS=1 aws lambda invoke --function-name={{ $.ShellQuotedPath .Function }} \
+            --invocation-type RequestResponse --cli-read-timeout 910 \
+{{- with .PayloadFile }}
+            --cli-binary-format raw-in-base64-out --payload {{ $.ShellQuotedPath (printf "file://%s" .) }} \
+{{- end }}
+            --query FunctionError --output text /dev/null)
+          if [[ "$function_error" != None ]]; then
+            echo "Post-deploy Lambda invocation failed: $function_error" >&2
+            exit 1
+          fi
+{{- end }}
         shell: bash .github/vorpal-shell.sh {0}
 {{ end -}}

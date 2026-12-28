@@ -231,6 +231,105 @@ esac
 	}
 }
 
+const rustServicePostDeployFixture = `name: example
+template: rust-service
+parameters:
+  image:
+    account: "000000000000"
+    repository: example/service
+    roleArn: arn:aws:iam::000000000000:role/publish
+    platforms: [aarch64-linux]
+  deploy:
+    - environment: staging
+      roleArn: arn:aws:iam::000000000000:role/deploy
+      functions: [example-producer, example-consumer]
+`
+
+func TestRustServiceLambdaPostDeployInvoke(t *testing.T) {
+	if _, err := exec.LookPath("just"); err != nil {
+		t.Skip("just is required to run the generated recipe")
+	}
+	var cfg Config
+	if err := yaml.Unmarshal([]byte(rustServicePostDeployFixture+"      postDeployInvoke: {function: -example-refresh, payloadFile: deploy/refresh.json}\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	job := visibilityRender(t, cfg, ".github/workflows/ci.yaml").Jobs["deploy-staging"]
+	step := job.Steps[len(job.Steps)-1]
+	if step.Name != "Deploy Lambda image" {
+		t.Fatalf("last deployment step = %q, want Deploy Lambda image", step.Name)
+	}
+
+	bin := t.TempDir()
+	writeVorpalShellTestExecutable(t, filepath.Join(bin, "aws"), `#!/bin/sh
+printf '%s\n' "$*" >> "$AWS_CALLS"
+case "$2" in
+  update-function-code) ;;
+  wait) test "$FAIL_OPERATION" != wait || test "$4" != --function-name=example-consumer ;;
+  invoke)
+    test "$AWS_MAX_ATTEMPTS" = 1 || exit 2
+    test "$FAIL_OPERATION" != invoke || exit 1
+    printf '%s\n' "$FUNCTION_ERROR"
+    ;;
+  *) exit 2 ;;
+esac
+`)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GITHUB_SHA", "abcdef012345")
+	const image = "000000000000.dkr.ecr.us-west-2.amazonaws.com/example/service:abcdef0-arm64"
+	const updates = "lambda update-function-code --function-name=example-producer --image-uri " + image + " --query CodeSha256 --output text\n" +
+		"lambda wait function-updated --function-name=example-producer\n" +
+		"lambda update-function-code --function-name=example-consumer --image-uri " + image + " --query CodeSha256 --output text\n" +
+		"lambda wait function-updated --function-name=example-consumer"
+	const invoke = "lambda invoke --function-name=-example-refresh --invocation-type RequestResponse --cli-read-timeout 910 --cli-binary-format raw-in-base64-out --payload file://deploy/refresh.json --query FunctionError --output text /dev/null"
+	for _, tc := range []struct {
+		name, fail, functionError, want string
+	}{
+		{"success", "", "None", updates + "\n" + invoke},
+		{"last wait fails", "wait", "None", updates},
+		{"invocation fails", "invoke", "None", updates + "\n" + invoke},
+		{"function fails", "", "Unhandled", updates + "\n" + invoke},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "aws-calls")
+			t.Setenv("AWS_CALLS", log)
+			t.Setenv("FAIL_OPERATION", tc.fail)
+			t.Setenv("FUNCTION_ERROR", tc.functionError)
+			out, runErr := exec.Command("bash", "-c", step.Run).CombinedOutput() //nolint:gosec // executes the rendered fixture with stubbed AWS
+			if (runErr != nil) != (tc.fail != "" || tc.functionError != "None") {
+				t.Fatalf("deployment error = %v:\n%s", runErr, out)
+			}
+			calls, err := os.ReadFile(log) //nolint:gosec // the AWS stub writes this test-local log
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(string(calls)); got != tc.want {
+				t.Errorf("AWS calls = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRustServiceRejectsInvalidPostDeployInvoke(t *testing.T) {
+	for _, value := range []string{`{}`, `{function: "path/to/function"}`, `["example-refresh"]`,
+		`{function: example-refresh, payloadFile: ../refresh.json}`,
+		`{function: example-refresh, payloadFile: "${{ github.actor }}"}`,
+	} {
+		t.Run(value, func(t *testing.T) {
+			var cfg Config
+			if err := yaml.Unmarshal([]byte(rustServicePostDeployFixture+"      postDeployInvoke: "+value+"\n"), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			tpl, err := cfg.GetTemplater()
+			if err == nil {
+				err = tpl.Render()
+			}
+			if err == nil || !strings.Contains(err.Error(), "postDeployInvoke") {
+				t.Fatalf("postDeployInvoke = %s: expected validation error, got %v", value, err)
+			}
+		})
+	}
+}
+
 func TestRustServiceRejectsInvalidWorkspaceOrDeploy(t *testing.T) {
 	for _, tc := range []struct {
 		name string

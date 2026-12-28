@@ -1087,6 +1087,9 @@ deploy:
     roleArn: arn:aws:iam::000000000000:role/lambda-deploy
     platform: aarch64-linux
     functions: [example-producer, example-consumer]
+    postDeployInvoke:
+      function: example-refresh
+      payloadFile: deploy/refresh.json
 ```
 
 Each deploy waits for `check` and the image publish job on `main`. It updates
@@ -1099,6 +1102,15 @@ Lambda to apply each update; the deploy role needs
 `lambda:UpdateFunctionCode` and `lambda:GetFunctionConfiguration` on those
 functions. The entries also accept the `go-lambda` settings `account`,
 `region` and `if`.
+
+Set `postDeployInvoke` to optionally invoke one existing Lambda by name in
+the same account and region. The deploy role also needs
+`lambda:InvokeFunction` on that function. The invocation runs once, with
+no retries, after all function updates succeed. An invocation or function
+error fails the job. Omit `postDeployInvoke` to skip the invocation.
+Set `payloadFile` to pass JSON from a repository-relative file, or omit it
+to invoke without a payload. Paths can use letters, digits, dots,
+underscores, hyphens and slashes.
 
 #### Known Limits with Vorpal 0.6.1
 
