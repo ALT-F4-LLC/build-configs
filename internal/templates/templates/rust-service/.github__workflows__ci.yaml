@@ -17,3 +17,41 @@ concurrency:
   queue: ${{"{{"}} github.ref == 'refs/heads/main' && 'max' || 'single' {{"}}"}}
 
 {{ template "service-ci-jobs" . -}}
+{{ range .Deploy }}
+  {{ $job := printf "deploy-%s" .Environment -}}
+  {{ $job }}:
+    if: {{ $.DeployJobIf . }}
+    needs: [check, {{ $.DeployPublishJob }}]
+{{- if .GithubEnvironment }}
+    environment: {{ printf "%q" .GithubEnvironment }}
+{{- end }}
+    permissions:
+      id-token: write
+      contents: read
+    concurrency:
+      group: {{ $job }}
+      cancel-in-progress: false
+      queue: max
+    runs-on: {{ $.RunnerForJob $job }}
+    steps:
+{{ $.VorpalSetupStepForJob $job 6 }}
+      - uses: actions/checkout@v7
+      - name: Prepare Vorpal environment
+        run: just --version
+        shell: bash .github/vorpal-shell.sh {0}
+{{- if $.NeedsAWSCLIInstallForJob $job }}
+{{ $.AWSCLIInstallStep 6 }}
+{{- end }}
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: {{ .Region }}
+          role-to-assume: {{ .RoleARN }}
+      - name: Deploy Lambda image
+        run: |
+          set -euo pipefail
+          image_uri="{{ $.Registry }}/{{ $.Image.Repository }}:${GITHUB_SHA:0:7}-{{ $.DeployArch . }}"
+{{- range .Functions }}
+          just -- deploy {{ $.ShellQuotedPath . }} "$image_uri"
+{{- end }}
+        shell: bash .github/vorpal-shell.sh {0}
+{{ end -}}

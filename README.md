@@ -1034,17 +1034,36 @@ List any additional repository-relative build inputs in
 `parameters.vorpal.includes`, such as `[proto, assets]`. The release build
 includes `Cargo.toml`, `Cargo.lock`, `build.rs` and `src/` by default.
 
-The generated `just check` runs locked Cargo build, test and Clippy with
-warnings denied. Without image configuration, CI also packages the release
-binary. Run `just package-all`
-from the Vorpal development environment to build that artifact locally.
+The generated `just check` runs locked Cargo build, test, Clippy with
+warnings denied, and a Gitleaks secret scan. Without image configuration, CI
+also packages the release binary. Run `just package-all` from the Vorpal
+development environment to build that artifact locally.
+
+For a Cargo workspace, replace `binary` with `programs`, listing each
+binary's target name and Cargo package name. Add any other workspace packages
+required by those programs to `packages` and include their directories (and
+the program packages' directories) in `vorpal.includes`:
+
+```yaml
+parameters:
+  programs:
+    - {name: workspace-producer, package: producer}
+    - {name: workspace-consumer, package: consumer}
+  packages: [shared]
+  vorpal:
+    includes: [producer, consumer, shared]
+```
+
+The release artifact is named after the project and contains all the listed
+programs. Cargo tests and Clippy cover the entire workspace. See the
+[ARM64 workspace proof](./examples/rust-workspace-proof/build-configs.yaml).
 
 To build an OCI image, set `parameters.image.repository` to the existing ECR
 repository path and `parameters.image.roleArn` to the existing publish role.
 The remaining image settings are:
 
 - `account` and `region` default to `677459762413` and `us-west-2`.
-- `rootfs` defaults to the Vorpal alias `linux-vorpal:latest`. The binary is
+- `rootfs` defaults to the Vorpal alias `linux-vorpal:latest`. Each binary is
   available in the image at `/usr/local/bin/<binary>`. Pass that path as the
   container command when running it.
 - `platforms` defaults to `[x86_64-linux, aarch64-linux]`. Each platform builds
@@ -1058,10 +1077,39 @@ Pull requests from the same repository run checks and build images. A push to
 their digests into a multi-platform tag. ECR authentication uses OIDC on
 publish jobs. See the [Rust service proof configuration](./examples/rust-service-proof/build-configs.yaml).
 
+To deploy the image to existing Lambda functions, add
+`parameters.deploy` entries:
+
+```yaml
+deploy:
+  - environment: staging
+    githubEnvironment: lambda-staging
+    roleArn: arn:aws:iam::000000000000:role/lambda-deploy
+    platform: aarch64-linux
+    functions: [example-producer, example-consumer]
+```
+
+Each deploy waits for `check` and the image publish job on `main`. It updates
+the functions with the architecture-specific commit tag, not the
+multi-platform image index. Set `platform` if the image builds for both
+architectures; otherwise it defaults to the sole image platform. The
+functions must already use the selected architecture and have their image
+commands configured and be in the image's region. The deploy waits for
+Lambda to apply each update; the deploy role needs
+`lambda:UpdateFunctionCode` and `lambda:GetFunctionConfiguration` on those
+functions. The entries also accept the `go-lambda` settings `account`,
+`region` and `if`.
+
 #### Known Limits with Vorpal 0.6.1
 
-- An explicit `[lib]` with the inferred `src/lib.rs` path breaks binary and
-  image packaging. The SDK's vendor step stages only `Cargo.toml` and
+- The SDK rebuilds the root workspace manifest when packaging. Use explicit
+  workspace member paths (not globs), give each program a `[[bin]]` with
+  both `name` and `path`, and keep library-only packages at `src/lib.rs`.
+  Do not depend on settings defined only in the root workspace manifest,
+  such as inherited workspace dependencies or custom profiles.
+- For a single root Cargo package, an explicit `[lib]` with the inferred
+  `src/lib.rs` path breaks binary and image packaging. The SDK's vendor step
+  stages only `Cargo.toml` and
   `Cargo.lock` and creates a stub `src/main.rs`. Cargo checks from the checkout
   can still pass.
 - Keep `.cargo/config.toml` out of `parameters.vorpal.includes`. It collides

@@ -82,9 +82,12 @@ jobs:
             done
             echo "int main(void) { return 0; }" | cc -x c - -o /tmp/native
             /tmp/native
-            just check
+            just build test lint
           '
           EOF
+      - name: Scan the checkout for secrets
+        run: just secret-scan
+        shell: bash .github/vorpal-shell.sh {0}
       - name: Build the OCI image
         run: just package-image
         shell: bash .github/vorpal-shell.sh {0}

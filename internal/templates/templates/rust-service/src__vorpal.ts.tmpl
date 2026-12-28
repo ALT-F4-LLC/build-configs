@@ -18,7 +18,11 @@ import {
 } from "@altf4llc/vorpal-sdk";
 
 const shellArtifact = {{ printf "%q" .DevEnvironment }};
+{{- if .Programs }}
+const releaseArtifact = {{ printf "%q" .ReleaseArtifact }};
+{{- else }}
 const binary = {{ printf "%q" .Binary }};
+{{- end }}
 {{- if .HasImage }}
 const imageArtifact = {{ printf "%q" .ImageArtifact }};
 const imageSystems = [
@@ -28,9 +32,24 @@ const imageSystems = [
 ];
 {{- end }}
 
+{{ if .Programs -}}
+function buildRelease(context: ConfigContext, systems: string[]): Promise<string> {
+  return new Rust(releaseArtifact, systems)
+    .withBins([
+{{- range .Programs }}
+      {{ printf "%q" .Name }},
+{{- end }}
+    ])
+    .withPackages([
+{{- range .WorkspacePackages }}
+      {{ printf "%q" . }},
+{{- end }}
+    ])
+{{- else -}}
 function buildBinary(context: ConfigContext, systems: string[]): Promise<string> {
   // For a root Cargo package the SDK uses the artifact name as the bin target.
   return new Rust(binary, systems)
+{{- end }}
     .withIncludes([
 {{- range .SourceIncludes }}
       {{ $.JSString . }},
@@ -87,6 +106,7 @@ async function main(): Promise<void> {
     await new RustDevelopmentEnvironment(shellArtifact, SYSTEMS)
       .withArtifacts([
         ...tools,
+        await context.fetchArtifactAlias("gitleaks:8.30.1"),
         await context.fetchArtifactAlias("jq:1.8.1"),
         await context.fetchArtifactAlias("just:1.45.0"),
 {{- if .HasImage }}
@@ -94,8 +114,8 @@ async function main(): Promise<void> {
 {{- end }}
       ])
       .build(context);
-  } else if (target === binary) {
-    await buildBinary(context, SYSTEMS);
+  } else if (target === {{ if .Programs }}releaseArtifact{{ else }}binary{{ end }}) {
+    await {{ if .Programs }}buildRelease{{ else }}buildBinary{{ end }}(context, SYSTEMS);
 {{- if .HasImage }}
   } else if (target === imageArtifact) {
     const system = getSystemStr(context.getSystem());
@@ -103,7 +123,7 @@ async function main(): Promise<void> {
       throw new Error(`unsupported image system: ${system}`);
     }
 
-    const release = await buildBinary(context, [system]);
+    const release = await {{ if .Programs }}buildRelease{{ else }}buildBinary{{ end }}(context, [system]);
     const rootfs = await context.fetchArtifactAlias({{ printf "%q" .Image.Rootfs }});
     await new OciImage(imageArtifact, rootfs)
       .withAliases([`${imageArtifact}:latest`])

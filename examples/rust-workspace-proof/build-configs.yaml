@@ -1,0 +1,15 @@
+name: rust-workspace-proof
+template: rust-service
+visibility: public
+parameters:
+  programs:
+    - {name: workspace-producer, package: producer}
+    - {name: workspace-consumer, package: consumer}
+  packages: [shared]
+  vorpal:
+    includes: [producer, consumer, shared]
+  image:
+    repository: proof/rust-workspace
+    roleArn: arn:aws:iam::000000000000:role/not-used-by-proof
+    account: "000000000000"
+    platforms: [aarch64-linux]

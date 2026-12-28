@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +19,26 @@ func TestRustServiceSnapshots(t *testing.T) {
 		{
 			name: "image",
 			yaml: "parameters:\n  binary: service-bin\n  vorpal:\n    includes: [proto]\n  image:\n    repository: example/service\n    roleArn: arn:aws:iam::000000000000:role/publish\n",
+		},
+		{
+			name: "workspace-lambda",
+			yaml: `parameters:
+  programs:
+    - {name: worker, package: worker-app}
+    - {name: subscriber, package: subscriber-app}
+  packages: [shared-lib]
+  vorpal:
+    includes: [apps, lib]
+  image:
+    repository: example/workspace
+    roleArn: arn:aws:iam::000000000000:role/publish
+    platforms: [aarch64-linux]
+  deploy:
+    - environment: staging
+      githubEnvironment: lambda-staging
+      roleArn: arn:aws:iam::000000000000:role/deploy
+      functions: [example-worker, example-subscriber]
+`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,7 +91,7 @@ func TestRustServiceProofPublishGates(t *testing.T) {
 	for _, step := range proof.Jobs["package-image"].Steps {
 		if strings.Contains(step.Run, "vorpal build --path "+cfg.DevEnvironment()) &&
 			strings.Contains(step.Run, "docker run") &&
-			strings.Contains(step.Run, "just check") {
+			strings.Contains(step.Run, "just build test lint") {
 			isolatedCheck = true
 		}
 	}
@@ -111,6 +132,168 @@ func TestRustServiceProofPublishGates(t *testing.T) {
 		if got := private.Jobs[job].Permissions["id-token"]; got != "" {
 			t.Errorf("%s grants id-token: %s", job, got)
 		}
+	}
+}
+
+func TestRustServiceLambdaDeployRequiresCheckAndPublish(t *testing.T) {
+	for _, tc := range []struct {
+		name, platforms, platform, publish string
+	}{
+		{name: "single-amd64", platforms: "x86_64-linux", publish: "push-amd64"},
+		{name: "single-arm64", platforms: "aarch64-linux", publish: "push-arm64"},
+		{name: "multi-platform", platforms: "x86_64-linux, aarch64-linux", platform: "      platform: aarch64-linux\n", publish: "merge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg Config
+			input := `name: example
+template: rust-service
+parameters:
+  image:
+    repository: example/service
+    roleArn: arn:aws:iam::000000000000:role/publish
+    platforms: [` + tc.platforms + `]
+  deploy:
+    - environment: staging
+      roleArn: arn:aws:iam::000000000000:role/deploy
+      functions: [example-worker]
+      if: ${{ always() || github.actor == 'example' }}
+` + tc.platform
+			if err := yaml.Unmarshal([]byte(input), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			workflow := visibilityRender(t, cfg, ".github/workflows/ci.yaml")
+			job := workflow.Jobs["deploy-staging"]
+			needs, ok := job.Needs.([]any)
+			if !ok || len(needs) != 2 || needs[0] != "check" || needs[1] != tc.publish {
+				t.Fatalf("deploy needs = %v, want [check, %s]", job.Needs, tc.publish)
+			}
+			want := "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.check.result == 'success' && needs." + tc.publish + ".result == 'success' && (always() || github.actor == 'example')) }}"
+			if job.If != want {
+				t.Fatalf("deploy condition = %q, want %q", job.If, want)
+			}
+		})
+	}
+}
+
+func TestRustServiceLambdaDeployWaitsForUpdate(t *testing.T) {
+	if _, err := exec.LookPath("just"); err != nil {
+		t.Skip("just is required to run the generated recipe")
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	cfg := NewRustServiceConfig(Config{Name: "example"})
+	cfg.Image.Repository = "example/service"
+	cfg.Image.RoleARN = "arn:aws:iam::000000000000:role/publish"
+	cfg.Image.Platforms = []string{"aarch64-linux"}
+	cfg.Deploy = []rustServiceDeployment{{
+		DeployConfig: DeployConfig{Environment: "staging", RoleARN: cfg.Image.RoleARN, Region: cfg.Image.Region},
+		Functions:    []string{"example-worker"},
+	}}
+	if err := cfg.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	writeVorpalShellTestExecutable(t, filepath.Join(root, "aws"), `#!/bin/sh
+printf '%s\n' "$*" >> "$AWS_CALLS"
+case "$2" in
+  update-function-code|wait) test "$2" != "$FAIL_OPERATION" ;;
+  *) exit 2 ;;
+esac
+`)
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const image = "example.invalid/service:abcdef0-arm64"
+	const function = "-worker"
+	const update = "lambda update-function-code --function-name=" + function + " --image-uri " + image + " --query CodeSha256 --output text"
+	const wait = "lambda wait function-updated --function-name=" + function
+	for _, tc := range []struct {
+		name, fail, want string
+	}{
+		{"success", "", update + "\n" + wait},
+		{"update fails", "update-function-code", update},
+		{"wait fails", "wait", update + "\n" + wait},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FAIL_OPERATION", tc.fail)
+			log := filepath.Join(t.TempDir(), "aws-calls")
+			t.Setenv("AWS_CALLS", log)
+			out, runErr := exec.Command("just", "--", "deploy", function, image).CombinedOutput()
+			if (runErr != nil) != (tc.fail != "") {
+				t.Fatalf("deploy error = %v for failing operation %q:\n%s", runErr, tc.fail, out)
+			}
+			calls, err := os.ReadFile(log) //nolint:gosec // the AWS stub writes this test-local log
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(string(calls)); got != tc.want {
+				t.Errorf("AWS calls = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRustServiceRejectsInvalidWorkspaceOrDeploy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*RustServiceConfig)
+		want string
+	}{
+		{"empty programs", func(c *RustServiceConfig) { c.Programs = []rustServiceProgram{} }, "at least one program"},
+		{"packages only", func(c *RustServiceConfig) { c.Packages = []string{"shared"} }, "at least one program"},
+		{"invalid package", func(c *RustServiceConfig) { c.Programs = []rustServiceProgram{{Name: "worker", Package: "../app"}} }, "package"},
+		{"duplicate program", func(c *RustServiceConfig) {
+			c.Programs = []rustServiceProgram{{Name: "worker", Package: "app"}, {Name: "worker", Package: "another"}}
+		}, "duplicate binary"},
+		{"deploy without image", func(c *RustServiceConfig) {
+			c.Deploy = []rustServiceDeployment{{DeployConfig: DeployConfig{Environment: "staging"}}}
+		}, "requires image.repository"},
+		{"deploy without functions", func(c *RustServiceConfig) {
+			c.Image.Repository, c.Image.RoleARN = "example/service", "arn:aws:iam::000000000000:role/publish"
+			c.Image.Platforms = []string{"aarch64-linux"}
+			c.Deploy = []rustServiceDeployment{{DeployConfig: DeployConfig{Environment: "staging", RoleARN: c.Image.RoleARN, Region: c.Image.Region}}}
+		}, "at least one Lambda function"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewRustServiceConfig(Config{Name: "example"})
+			tc.edit(&cfg)
+			if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validate() = %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRustServiceLambdaFunctionNames(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		valid bool
+	}{
+		{"worker", true},
+		{"2fa-worker", true},
+		{"_worker", true},
+		{"-worker", true},
+		{"Worker", true},
+		{strings.Repeat("x", 64), true},
+		{strings.Repeat("x", 65), false},
+		{"", false},
+		{"worker/name", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewRustServiceConfig(Config{Name: "example"})
+			cfg.Image.Repository = "example/service"
+			cfg.Image.RoleARN = "arn:aws:iam::000000000000:role/publish"
+			cfg.Image.Platforms = []string{"aarch64-linux"}
+			cfg.Deploy = []rustServiceDeployment{{
+				DeployConfig: DeployConfig{Environment: "staging", RoleARN: cfg.Image.RoleARN, Region: cfg.Image.Region},
+				Functions:    []string{tc.name},
+			}}
+			err := cfg.validate()
+			if tc.valid && err != nil {
+				t.Fatalf("valid Lambda function name rejected: %v", err)
+			}
+			if !tc.valid && (err == nil || !strings.Contains(err.Error(), "invalid Lambda function name")) {
+				t.Fatalf("expected invalid Lambda function name error, got %v", err)
+			}
+		})
 	}
 }
 
