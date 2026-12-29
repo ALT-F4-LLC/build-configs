@@ -423,6 +423,16 @@ jobs:
       - name: Deploy Lambda image
         run: |
           set -euo pipefail
+          : "${GITHUB_SHA:?GITHUB_SHA is not set}"
+          if ! main_ref=$(git ls-remote --exit-code origin refs/heads/main) || [[ -z "$main_ref" ]]; then
+            echo "::error::Could not determine the head of main" >&2
+            exit 1
+          fi
+          main_sha=${main_ref%%$'\t'*}
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Not deployed, because main has moved on to $main_sha"
+            exit 0
+          fi
           image_uri="677459762413.dkr.ecr.us-west-2.amazonaws.com/example/workspace:${GITHUB_SHA:0:7}-arm64"
           just -- deploy 'example-worker' "$image_uri"
           just -- deploy 'example-subscriber' "$image_uri"
@@ -662,6 +672,7 @@ import {
   Rust,
   RustDevelopmentEnvironment,
   SYSTEMS,
+  getEnvKey,
   getSystemStr,
   shell,
 } from "@altf4llc/vorpal-sdk";
@@ -672,6 +683,17 @@ const imageArtifact = "example-service-image";
 const imageSystems = [
   "aarch64-linux",
 ];
+
+async function buildImageRootfs(context: ConfigContext, system: string, rootfs: string, release: string): Promise<string> {
+  const script = `set -eu
+cp -a --no-preserve=ownership "${getEnvKey(rootfs)}/." "$VORPAL_OUTPUT/"
+install -d -m 0755 "$VORPAL_OUTPUT/usr/local/bin"
+for program in 'worker' 'subscriber'; do
+  install -m 0755 "${getEnvKey(release)}/bin/$program" "$VORPAL_OUTPUT/usr/local/bin/$program"
+done`;
+  const step = await shell(context, [rootfs, release], [], script, []);
+  return new Artifact(`${imageArtifact}-rootfs`, [step], [system]).build(context);
+}
 
 function buildRelease(context: ConfigContext, systems: string[]): Promise<string> {
   return new Rust(releaseArtifact, systems)
@@ -758,10 +780,10 @@ async function main(): Promise<void> {
     }
 
     const release = await buildRelease(context, [system]);
-    const rootfs = await context.fetchArtifactAlias("linux-vorpal:latest");
+    const baseRootfs = await context.fetchArtifactAlias("linux-vorpal:latest");
+    const rootfs = await buildImageRootfs(context, system, baseRootfs, release);
     await new OciImage(imageArtifact, rootfs)
       .withAliases([`${imageArtifact}:latest`])
-      .withArtifacts([release])
       .build(context);
   } else {
     throw new Error(`unknown artifact target: ${target}`);

@@ -68,6 +68,90 @@ func TestRustServiceSnapshots(t *testing.T) {
 	}
 }
 
+func TestRustServiceImageRootfsInstallsRegularExecutables(t *testing.T) {
+	for _, tc := range []struct {
+		name, parameters string
+		programs         []string
+	}{
+		{"single", "  binary: service-bin\n", []string{"service-bin"}},
+		{"workspace", "  programs: [{name: worker, package: app}, {name: subscriber, package: app}]\n", []string{"worker", "subscriber"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg Config
+			if err := yaml.Unmarshal([]byte("name: example\ntemplate: rust-service\nparameters:\n"+tc.parameters+
+				"  image: {repository: example/service, roleArn: 'arn:aws:iam::000000000000:role/publish'}\n"), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			visibilityRender(t, cfg, ".github/workflows/ci.yaml")
+			source, err := os.ReadFile("src/vorpal.ts")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, tail, ok := strings.Cut(string(source), "async function buildImageRootfs(")
+			if !ok {
+				t.Fatal("missing image rootfs builder")
+			}
+			_, tail, ok = strings.Cut(tail, "const script = `")
+			if !ok {
+				t.Fatal("missing image rootfs shell script")
+			}
+			script, _, ok := strings.Cut(tail, "`;")
+			if !ok {
+				t.Fatal("unterminated image rootfs shell script")
+			}
+			root := t.TempDir()
+			base, release, output := filepath.Join(root, "base"), filepath.Join(root, "release"), filepath.Join(root, "output")
+			for _, dir := range []string{base, filepath.Join(release, "bin"), output} {
+				if err := os.MkdirAll(dir, 0o750); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(base, "marker"), []byte("base filesystem"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range tc.programs {
+				target := filepath.Join(release, name)
+				if err := os.WriteFile(target, []byte(name), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(release, "bin", name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script = strings.NewReplacer("${getEnvKey(rootfs)}", "$TEST_BASE", "${getEnvKey(release)}", "$TEST_RELEASE").Replace(script)
+			t.Setenv("TEST_BASE", base)
+			t.Setenv("TEST_RELEASE", release)
+			t.Setenv("VORPAL_OUTPUT", output)
+			if out, err := exec.Command("bash", "-c", script).CombinedOutput(); err != nil { //nolint:gosec // generated shell script with local fixtures
+				t.Fatalf("assemble rootfs: %v\n%s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(output, "marker")); err != nil {
+				t.Fatalf("base filesystem was not copied: %v", err)
+			}
+			for _, name := range tc.programs {
+				path := filepath.Join(output, "usr", "local", "bin", name)
+				info, err := os.Lstat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !info.Mode().IsRegular() || info.Mode().Perm() != 0o755 {
+					t.Fatalf("%s has mode %v, want regular executable", name, info.Mode())
+				}
+				got, err := os.ReadFile(path) //nolint:gosec // generated fixture output
+				if err != nil || string(got) != name {
+					t.Fatalf("%s contents = %q, err = %v", name, got, err)
+				}
+			}
+			if err := os.Remove(filepath.Join(release, "bin", tc.programs[0])); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("bash", "-c", script).CombinedOutput(); err == nil { //nolint:gosec // generated shell script with local fixtures
+				t.Fatalf("rootfs assembly succeeded with a missing program:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestRustServiceProofPublishGates(t *testing.T) {
 	fixture, err := os.ReadFile("../../examples/rust-service-proof/build-configs.yaml")
 	if err != nil {
@@ -273,8 +357,16 @@ case "$2" in
   *) exit 2 ;;
 esac
 `)
+	writeVorpalShellTestExecutable(t, filepath.Join(bin, "git"), `#!/bin/sh
+test "$*" = 'ls-remote --exit-code origin refs/heads/main' || exit 2
+test "$FAIL_OPERATION" != lookup || exit 1
+if [ -n "$MAIN_SHA" ]; then
+  printf '%s\trefs/heads/main\n' "$MAIN_SHA"
+fi
+`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("GITHUB_SHA", "abcdef012345")
+	const head = "abcdef012345"
+	t.Setenv("GITHUB_SHA", head)
 	const image = "000000000000.dkr.ecr.us-west-2.amazonaws.com/example/service:abcdef0-arm64"
 	const updates = "lambda update-function-code --function-name=example-producer --image-uri " + image + " --query CodeSha256 --output text\n" +
 		"lambda wait function-updated --function-name=example-producer\n" +
@@ -282,23 +374,31 @@ esac
 		"lambda wait function-updated --function-name=example-consumer"
 	const invoke = "lambda invoke --function-name=-example-refresh --invocation-type RequestResponse --cli-read-timeout 910 --cli-binary-format raw-in-base64-out --payload file://deploy/refresh.json --query FunctionError --output text /dev/null"
 	for _, tc := range []struct {
-		name, fail, functionError, want string
+		name, mainSHA, fail, functionError, want string
+		wantError                                bool
 	}{
-		{"success", "", "None", updates + "\n" + invoke},
-		{"last wait fails", "wait", "None", updates},
-		{"invocation fails", "invoke", "None", updates + "\n" + invoke},
-		{"function fails", "", "Unhandled", updates + "\n" + invoke},
+		{"success", head, "", "None", updates + "\n" + invoke, false},
+		{"last wait fails", head, "wait", "None", updates, true},
+		{"invocation fails", head, "invoke", "None", updates + "\n" + invoke, true},
+		{"function fails", head, "", "Unhandled", updates + "\n" + invoke, true},
+		{"stale release", "123456789abc", "", "None", "", false},
+		{"lookup fails", head, "lookup", "None", "", true},
+		{"empty head", "", "", "None", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "aws-calls")
 			t.Setenv("AWS_CALLS", log)
 			t.Setenv("FAIL_OPERATION", tc.fail)
 			t.Setenv("FUNCTION_ERROR", tc.functionError)
+			t.Setenv("MAIN_SHA", tc.mainSHA)
 			out, runErr := exec.Command("bash", "-c", step.Run).CombinedOutput() //nolint:gosec // executes the rendered fixture with stubbed AWS
-			if (runErr != nil) != (tc.fail != "" || tc.functionError != "None") {
+			if (runErr != nil) != tc.wantError {
 				t.Fatalf("deployment error = %v:\n%s", runErr, out)
 			}
 			calls, err := os.ReadFile(log) //nolint:gosec // the AWS stub writes this test-local log
+			if tc.want == "" && os.IsNotExist(err) {
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -13,6 +13,9 @@ import {
   Rust,
   RustDevelopmentEnvironment,
   SYSTEMS,
+{{- if .HasImage }}
+  getEnvKey,
+{{- end }}
   getSystemStr,
   shell,
 } from "@altf4llc/vorpal-sdk";
@@ -30,6 +33,17 @@ const imageSystems = [
   {{ printf "%q" .System }},
 {{- end }}
 ];
+
+async function buildImageRootfs(context: ConfigContext, system: string, rootfs: string, release: string): Promise<string> {
+  const script = `set -eu
+cp -a --no-preserve=ownership "${getEnvKey(rootfs)}/." "$VORPAL_OUTPUT/"
+install -d -m 0755 "$VORPAL_OUTPUT/usr/local/bin"
+for program in{{ if .Programs }}{{ range .Programs }} {{ $.ShellQuotedPath .Name }}{{ end }}{{ else }} {{ .ShellQuotedPath .Binary }}{{ end }}; do
+  install -m 0755 "${getEnvKey(release)}/bin/$program" "$VORPAL_OUTPUT/usr/local/bin/$program"
+done`;
+  const step = await shell(context, [rootfs, release], [], script, []);
+  return new Artifact(`${imageArtifact}-rootfs`, [step], [system]).build(context);
+}
 {{- end }}
 
 {{ if .Programs -}}
@@ -124,10 +138,10 @@ async function main(): Promise<void> {
     }
 
     const release = await {{ if .Programs }}buildRelease{{ else }}buildBinary{{ end }}(context, [system]);
-    const rootfs = await context.fetchArtifactAlias({{ printf "%q" .Image.Rootfs }});
+    const baseRootfs = await context.fetchArtifactAlias({{ printf "%q" .Image.Rootfs }});
+    const rootfs = await buildImageRootfs(context, system, baseRootfs, release);
     await new OciImage(imageArtifact, rootfs)
       .withAliases([`${imageArtifact}:latest`])
-      .withArtifacts([release])
       .build(context);
 {{- end }}
   } else {
