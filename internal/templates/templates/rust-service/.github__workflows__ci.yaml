@@ -49,6 +49,16 @@ concurrency:
       - name: Deploy Lambda image
         run: |
           set -euo pipefail
+          : "${GITHUB_SHA:?GITHUB_SHA is not set}"
+          if ! main_ref=$(git ls-remote --exit-code origin refs/heads/main) || [[ -z "$main_ref" ]]; then
+            echo "::error::Could not determine the head of main" >&2
+            exit 1
+          fi
+          main_sha=${main_ref%%$'\t'*}
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Not deployed, because main has moved on to $main_sha"
+            exit 0
+          fi
           image_uri="{{ $.Registry }}/{{ $.Image.Repository }}:${GITHUB_SHA:0:7}-{{ $.DeployArch . }}"
 {{- range .Functions }}
           just -- deploy {{ $.ShellQuotedPath . }} "$image_uri"

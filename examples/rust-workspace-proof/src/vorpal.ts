@@ -10,6 +10,7 @@ import {
   Rust,
   RustDevelopmentEnvironment,
   SYSTEMS,
+  getEnvKey,
   getSystemStr,
   shell,
 } from "@altf4llc/vorpal-sdk";
@@ -20,6 +21,17 @@ const imageArtifact = "rust-workspace-proof-image";
 const imageSystems = [
   "aarch64-linux",
 ];
+
+async function buildImageRootfs(context: ConfigContext, system: string, rootfs: string, release: string): Promise<string> {
+  const script = `set -eu
+cp -a --no-preserve=ownership "${getEnvKey(rootfs)}/." "$VORPAL_OUTPUT/"
+install -d -m 0755 "$VORPAL_OUTPUT/usr/local/bin"
+for program in 'workspace-producer' 'workspace-consumer'; do
+  install -m 0755 "${getEnvKey(release)}/bin/$program" "$VORPAL_OUTPUT/usr/local/bin/$program"
+done`;
+  const step = await shell(context, [rootfs, release], [], script, []);
+  return new Artifact(`${imageArtifact}-rootfs`, [step], [system]).build(context);
+}
 
 function buildRelease(context: ConfigContext, systems: string[]): Promise<string> {
   return new Rust(releaseArtifact, systems)
@@ -107,10 +119,10 @@ async function main(): Promise<void> {
     }
 
     const release = await buildRelease(context, [system]);
-    const rootfs = await context.fetchArtifactAlias("linux-vorpal:latest");
+    const baseRootfs = await context.fetchArtifactAlias("linux-vorpal:latest");
+    const rootfs = await buildImageRootfs(context, system, baseRootfs, release);
     await new OciImage(imageArtifact, rootfs)
       .withAliases([`${imageArtifact}:latest`])
-      .withArtifacts([release])
       .build(context);
   } else {
     throw new Error(`unknown artifact target: ${target}`);
