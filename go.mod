@@ -3,7 +3,7 @@ module github.com/ALT-F4-LLC/build-configs
 go 1.27.5
 
 require (
-	github.com/ALT-F4-LLC/vorpal/sdk/go v0.0.0-20261227184530-13846050880f
+	github.com/ALT-F4-LLC/vorpal/sdk/go v0.0.0-20270102030850-240ddc7c32fc
 	github.com/BurntSushi/toml v1.6.0
 	github.com/spf13/cobra v1.10.2
 	github.com/tidwall/jsonc v0.3.4
